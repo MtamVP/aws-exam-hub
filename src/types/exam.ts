@@ -1,0 +1,124 @@
+export type QuestionType = 'single' | 'multiple' | 'ordering' | 'matching';
+
+export interface QuestionOption {
+  id: string; // 'A' | 'B' | 'C' | 'D' | 'E'
+  text: string;
+}
+
+export interface MatchingItem {
+  id: string; // '1' | '2' | '3' | '4'
+  text: string;
+}
+
+export interface CaseStudy {
+  id: string;
+  title: string;
+  questionRange: string;
+  content: string;
+}
+
+export interface ExamQuestion {
+  number: number;
+  type: QuestionType;
+  prompt: string;
+  selectCount?: number; // 1 for single, 2+ for multiple
+  options: QuestionOption[];
+  matchingPrompts?: MatchingItem[];
+  caseStudy?: CaseStudy;
+  correctAnswer?: string[]; // ['B'] | ['A','C'] | ['B','D','A','C']
+  correctMapping?: Record<string, string>; // { '1': 'C', '2': 'A', ... }
+  scored: boolean;
+  domain: string;
+  explanation: string;
+}
+
+export interface ExamDomainBlueprint {
+  id: string;
+  name: string;
+  weightPercent: number;
+  scoredCount: number;
+}
+
+export type CertificationLevel =
+  | 'Foundational'
+  | 'Associate'
+  | 'Professional'
+  | 'Specialty'
+  | 'Custom';
+
+export interface Exam {
+  id: string;
+  code: string;
+  title: string;
+  subtitle?: string;
+  level: CertificationLevel;
+  timeAllowedMinutes: number;
+  passingScore: number;
+  totalQuestions: number;
+  scoredQuestionsCount: number;
+  unscoredQuestionsCount: number;
+  domains: ExamDomainBlueprint[];
+  instructions: string[];
+  questions: ExamQuestion[];
+  source: 'builtin' | 'pdf' | 'json';
+  createdAt: string;
+}
+
+export interface UserAnswer {
+  selected?: string[];
+  order?: string[];
+  mapping?: Record<string, string>;
+}
+
+export type ExamMode = 'exam' | 'practice';
+
+export interface ExamSession {
+  examId: string;
+  candidateName: string;
+  mode: ExamMode;
+  startedAt: string;
+  remainingSeconds: number;
+  currentQuestionIndex: number;
+  answers: Record<number, UserAnswer>;
+  flagged: number[];
+  strikethroughs: Record<number, string[]>;
+  scratchpad: string;
+  questionFilterSubset?: number[];
+}
+
+export interface DomainResult {
+  domain: string;
+  weightPercent?: number;
+  scoredTotal: number;
+  scoredCorrect: number;
+  allTotal: number;
+  allCorrect: number;
+  accuracyPercent: number;
+  meetsCompetency: boolean;
+}
+
+export interface ExamAttempt {
+  id: string;
+  examId: string;
+  examCode: string;
+  examTitle: string;
+  candidateName: string;
+  mode: ExamMode;
+  startedAt: string;
+  completedAt: string;
+  timeUsedSeconds: number;
+  timeAllowedSeconds: number;
+  scaledScore: number;
+  passingScore: number;
+  passed: boolean;
+  scoredCorrect: number;
+  scoredTotal: number;
+  unscoredCorrect: number;
+  unscoredTotal: number;
+  totalCorrect: number;
+  totalQuestions: number;
+  domainResults: DomainResult[];
+  answers: Record<number, UserAnswer>;
+  flagged: number[];
+  questionResults: Record<number, boolean>;
+}

@@ -1,0 +1,683 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  Eraser,
+  Eye,
+  EyeOff,
+  Flag,
+  Grid,
+  HelpCircle,
+  LayoutList,
+  NotebookPen,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { Exam, ExamSession, UserAnswer } from '../types/exam';
+import {
+  formatCorrectAnswer,
+  formatDuration,
+  gradeQuestion,
+  isQuestionAnswered,
+  isQuestionPartiallyAnswered,
+} from '../utils/scoring';
+import { QuestionWidget } from './QuestionWidget';
+import { ItemReviewScreen } from './ItemReviewScreen';
+
+interface ExamRunnerProps {
+  exam: Exam;
+  session: ExamSession;
+  onUpdateSession: (session: ExamSession) => void;
+  onSubmitSession: (finalSession: ExamSession) => void;
+  onSaveAndExit: (session: ExamSession) => void;
+}
+
+export const ExamRunner: React.FC<ExamRunnerProps> = ({
+  exam,
+  session,
+  onUpdateSession,
+  onSubmitSession,
+  onSaveAndExit,
+}) => {
+  const [showTimer, setShowTimer] = useState(true);
+  const [fontSizeIdx, setFontSizeIdx] = useState<0 | 1 | 2>(1);
+  const [showNavigator, setShowNavigator] = useState(false);
+  const [navFilter, setNavFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
+  const [showScratchpad, setShowScratchpad] = useState(false);
+  const [showReviewScreen, setShowReviewScreen] = useState(false);
+  const [checkedQuestions, setCheckedQuestions] = useState<Record<number, boolean>>({});
+  const [caseStudyExpanded, setCaseStudyExpanded] = useState(true);
+
+  const activeQuestions = useMemo(() => {
+    if (session.questionFilterSubset && session.questionFilterSubset.length > 0) {
+      const set = new Set(session.questionFilterSubset);
+      return exam.questions.filter((q) => set.has(q.number));
+    }
+    return exam.questions;
+  }, [exam.questions, session.questionFilterSubset]);
+
+  const currentIdx = Math.min(
+    Math.max(0, session.currentQuestionIndex),
+    Math.max(0, activeQuestions.length - 1),
+  );
+  const currentQuestion = activeQuestions[currentIdx];
+
+  // Countdown timer tick (auto-submit at 0)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      onUpdateSession({
+        ...session,
+        remainingSeconds: Math.max(0, session.remainingSeconds - 1),
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [session, onUpdateSession]);
+
+  useEffect(() => {
+    if (session.remainingSeconds <= 0) {
+      onSubmitSession(session);
+    }
+  }, [session, onSubmitSession]);
+
+  const isFlagged = currentQuestion ? session.flagged.includes(currentQuestion.number) : false;
+
+  const toggleFlag = useCallback(() => {
+    if (!currentQuestion) return;
+    const exists = session.flagged.includes(currentQuestion.number);
+    const nextFlagged = exists
+      ? session.flagged.filter((n) => n !== currentQuestion.number)
+      : [...session.flagged, currentQuestion.number];
+    onUpdateSession({ ...session, flagged: nextFlagged });
+  }, [currentQuestion, session, onUpdateSession]);
+
+  const handleChangeAnswer = useCallback(
+    (ans: UserAnswer) => {
+      if (!currentQuestion) return;
+      onUpdateSession({
+        ...session,
+        answers: {
+          ...session.answers,
+          [currentQuestion.number]: ans,
+        },
+      });
+    },
+    [currentQuestion, session, onUpdateSession],
+  );
+
+  const handleClearAnswer = () => {
+    if (!currentQuestion) return;
+    const nextAnswers = { ...session.answers };
+    delete nextAnswers[currentQuestion.number];
+    onUpdateSession({ ...session, answers: nextAnswers });
+  };
+
+  const handleToggleStrikethrough = (optionId: string) => {
+    if (!currentQuestion) return;
+    const current = session.strikethroughs[currentQuestion.number] ?? [];
+    const next = current.includes(optionId)
+      ? current.filter((id) => id !== optionId)
+      : [...current, optionId];
+    onUpdateSession({
+      ...session,
+      strikethroughs: {
+        ...session.strikethroughs,
+        [currentQuestion.number]: next,
+      },
+    });
+  };
+
+  const goToIndex = useCallback(
+    (idx: number) => {
+      const clamped = Math.min(Math.max(0, idx), activeQuestions.length - 1);
+      onUpdateSession({ ...session, currentQuestionIndex: clamped });
+      setShowNavigator(false);
+      setShowReviewScreen(false);
+    },
+    [activeQuestions.length, session, onUpdateSession],
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (showReviewScreen || showScratchpad) return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (currentIdx < activeQuestions.length - 1) goToIndex(currentIdx + 1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (currentIdx > 0) goToIndex(currentIdx - 1);
+      } else if (e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleFlag();
+      } else if (
+        currentQuestion &&
+        (currentQuestion.type === 'single' || currentQuestion.type === 'multiple') &&
+        ['1', '2', '3', '4', '5'].includes(e.key)
+      ) {
+        const optIdx = Number(e.key) - 1;
+        const opt = currentQuestion.options[optIdx];
+        if (!opt) return;
+        if (currentQuestion.type === 'single') {
+          handleChangeAnswer({ selected: [opt.id] });
+        } else {
+          const prev = session.answers[currentQuestion.number]?.selected ?? [];
+          const req = currentQuestion.selectCount ?? 2;
+          if (prev.includes(opt.id)) {
+            handleChangeAnswer({ selected: prev.filter((id) => id !== opt.id) });
+          } else if (prev.length < req) {
+            handleChangeAnswer({ selected: [...prev, opt.id] });
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeQuestions.length,
+    currentIdx,
+    currentQuestion,
+    goToIndex,
+    handleChangeAnswer,
+    session.answers,
+    showReviewScreen,
+    showScratchpad,
+    toggleFlag,
+  ]);
+
+  const answeredCount = useMemo(
+    () =>
+      activeQuestions.filter((q) => isQuestionAnswered(q, session.answers[q.number]))
+        .length,
+    [activeQuestions, session.answers],
+  );
+
+  if (!currentQuestion) {
+    return null;
+  }
+
+  if (showReviewScreen) {
+    return (
+      <ItemReviewScreen
+        exam={exam}
+        questions={activeQuestions}
+        session={session}
+        onJumpToQuestion={goToIndex}
+        onBackToExam={() => setShowReviewScreen(false)}
+        onSubmitExam={() => onSubmitSession(session)}
+      />
+    );
+  }
+
+  const fontSizeClass = ['text-sm', 'text-[15px]', 'text-base sm:text-lg'][fontSizeIdx];
+  const timerWarning = session.remainingSeconds <= 300;
+  const timerCaution = session.remainingSeconds <= 900 && !timerWarning;
+
+  const formatLabel =
+    currentQuestion.type === 'single'
+      ? 'Multiple Choice (Select 1)'
+      : currentQuestion.type === 'multiple'
+        ? `Multiple Response (Choose ${currentQuestion.selectCount ?? 2})`
+        : currentQuestion.type === 'ordering'
+          ? 'Ordering Sequence'
+          : 'Matching Pairs';
+
+  const navQuestions = activeQuestions
+    .map((q, idx) => ({ q, idx }))
+    .filter(({ q }) => {
+      if (navFilter === 'unanswered') return !isQuestionAnswered(q, session.answers[q.number]);
+      if (navFilter === 'flagged') return session.flagged.includes(q.number);
+      return true;
+    });
+
+  const isCheckedInPractice =
+    session.mode === 'practice' && Boolean(checkedQuestions[currentQuestion.number]);
+  const isPracticeCorrect = isCheckedInPractice
+    ? gradeQuestion(currentQuestion, session.answers[currentQuestion.number])
+    : false;
+
+  return (
+    <div className="h-screen flex flex-col bg-[#F5F6F8] overflow-hidden">
+      {/* Top Pearson VUE Dark Header */}
+      <header className="bg-[#232F3E] text-white px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#FF9900] shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="px-2 py-0.5 rounded bg-[#FF9900] text-[#16191F] font-mono text-xs font-extrabold shrink-0">
+            {exam.code}
+          </span>
+          <div className="truncate">
+            <div className="text-sm font-bold truncate">{exam.title}</div>
+            <div className="text-[11px] text-slate-300 hidden sm:block">
+              Candidate: {session.candidateName} ·{' '}
+              {session.mode === 'exam' ? 'Strict Exam Simulation' : 'Practice Study Mode'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 sm:gap-4">
+          {/* Countdown Timer */}
+          <button
+            type="button"
+            onClick={() => setShowTimer((v) => !v)}
+            title="Nhấn để ẩn/hiện đồng hồ"
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded border text-xs sm:text-sm font-mono font-bold transition cursor-pointer ${
+              timerWarning
+                ? 'bg-rose-950 border-rose-500 text-rose-200 animate-pulse'
+                : timerCaution
+                  ? 'bg-amber-950 border-amber-500 text-amber-200'
+                  : 'bg-[#161E27] border-slate-600 text-white'
+            }`}
+          >
+            <Clock className="w-4 h-4 text-[#FF9900]" />
+            <span>
+              {showTimer ? `Time Remaining: ${formatDuration(session.remainingSeconds)}` : 'Timer Hidden'}
+            </span>
+            {showTimer ? (
+              <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <Eye className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
+
+          <div className="text-xs sm:text-sm font-semibold bg-[#161E27] px-3 py-1.5 rounded border border-slate-700">
+            Question <span className="text-[#FF9900] font-bold">{currentIdx + 1}</span> of{' '}
+            {activeQuestions.length}
+          </div>
+        </div>
+      </header>
+
+      {/* Secondary Pearson VUE Toolbar */}
+      <div className="bg-[#EEF1F5] border-b border-slate-300 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleFlag}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-bold transition cursor-pointer ${
+              isFlagged
+                ? 'bg-[#FFF3CD] border-[#FF9900] text-[#9A3412]'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Flag className={`w-3.5 h-3.5 ${isFlagged ? 'fill-[#FF9900] text-[#FF9900]' : ''}`} />
+            <span>{isFlagged ? 'Flagged for Review' : 'Flag for Review'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowScratchpad(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <NotebookPen className="w-3.5 h-3.5 text-[#0073BB]" />
+            <span>Scratchpad</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearAnswer}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            <Eraser className="w-3.5 h-3.5 text-slate-500" />
+            <span>Clear Answer</span>
+          </button>
+
+          <div className="inline-flex items-center border border-slate-300 rounded bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setFontSizeIdx((i) => (i > 0 ? ((i - 1) as 0 | 1 | 2) : 0))}
+              className="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 border-r border-slate-200 cursor-pointer"
+              title="Thu nhỏ cỡ chữ"
+            >
+              A-
+            </button>
+            <button
+              type="button"
+              onClick={() => setFontSizeIdx((i) => (i < 2 ? ((i + 1) as 0 | 1 | 2) : 2))}
+              className="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              title="Phóng to cỡ chữ"
+            >
+              A+
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-slate-600">
+          <span>
+            Đã trả lời:{' '}
+            <strong className="text-[#16191F]">
+              {answeredCount}/{activeQuestions.length}
+            </strong>
+          </span>
+          <span>
+            Flagged: <strong className="text-[#C45500]">{session.flagged.length}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => onSaveAndExit(session)}
+            className="text-[#0073BB] font-semibold hover:underline cursor-pointer"
+          >
+            Lưu &amp; Tạm thoát
+          </button>
+        </div>
+      </div>
+
+      {/* Main Scrollable Question Pane */}
+      <main className="flex-1 overflow-y-auto exam-scroll p-4 sm:p-6 lg:p-8">
+        <div className="max-w-4xl mx-auto space-y-5">
+          {/* Case Study Panel (if present) */}
+          {currentQuestion.caseStudy && (
+            <section className="bg-[#EFF6FF] border border-blue-200 rounded-lg overflow-hidden shadow-2xs">
+              <button
+                type="button"
+                onClick={() => setCaseStudyExpanded((v) => !v)}
+                className="w-full px-4 py-3 bg-blue-100/70 flex items-center justify-between text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#0073BB]" />
+                  <span className="text-xs sm:text-sm font-bold text-[#1E3A8A]">
+                    {currentQuestion.caseStudy.title} ({currentQuestion.caseStudy.questionRange})
+                  </span>
+                </div>
+                <span className="text-xs font-semibold text-[#0073BB]">
+                  {caseStudyExpanded ? 'Thu gọn' : 'Mở rộng'}
+                </span>
+              </button>
+              {caseStudyExpanded && (
+                <div className="p-4 text-sm text-slate-800 leading-relaxed">
+                  {currentQuestion.caseStudy.content}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Question Card */}
+          <section className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
+            <div className="border-t-4 border-t-[#FF9900] bg-slate-50 px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="font-extrabold text-sm sm:text-base text-[#16191F]">
+                  Question {currentQuestion.number}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200/80 text-slate-700">
+                  {formatLabel}
+                </span>
+              </div>
+              {session.mode === 'practice' && (
+                <span className="text-[11px] font-medium text-slate-500">
+                  {currentQuestion.domain}
+                </span>
+              )}
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-6">
+              <p className={`text-[#16191F] font-medium leading-relaxed ${fontSizeClass}`}>
+                {currentQuestion.prompt}
+              </p>
+
+              <QuestionWidget
+                question={currentQuestion}
+                answer={session.answers[currentQuestion.number]}
+                strikethroughs={session.strikethroughs[currentQuestion.number] ?? []}
+                fontSizeClass={fontSizeClass}
+                onChangeAnswer={handleChangeAnswer}
+                onToggleStrikethrough={handleToggleStrikethrough}
+              />
+
+              {/* Practice Mode Instant Answer Check */}
+              {session.mode === 'practice' && (
+                <div className="pt-3 border-t border-slate-200 space-y-3">
+                  {!isCheckedInPractice ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCheckedQuestions((prev) => ({
+                          ...prev,
+                          [currentQuestion.number]: true,
+                        }))
+                      }
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#0073BB] hover:bg-[#005B96] text-white text-xs font-bold cursor-pointer"
+                    >
+                      <HelpCircle className="w-4 h-4" />
+                      <span>Check Answer &amp; Giải thích</span>
+                    </button>
+                  ) : (
+                    <div
+                      className={`rounded-lg border p-4 space-y-2 ${
+                        isPracticeCorrect
+                          ? 'bg-emerald-50 border-emerald-200'
+                          : 'bg-rose-50 border-rose-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 font-bold text-sm">
+                          {isPracticeCorrect ? (
+                            <>
+                              <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                              <span className="text-emerald-800">Chính xác!</span>
+                            </>
+                          ) : (
+                            <>
+                              <XCircle className="w-5 h-5 text-rose-600" />
+                              <span className="text-rose-800">
+                                Chưa đúng — Đáp án đúng: {formatCorrectAnswer(currentQuestion)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-white/80 text-slate-700 border border-slate-200">
+                          {currentQuestion.scored ? 'SCORED' : 'UNSCORED (Experimental)'}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-800 leading-relaxed">
+                        <strong>Giải thích:</strong> {currentQuestion.explanation}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </main>
+
+      {/* Bottom Pearson VUE Control Bar */}
+      <footer className="bg-[#232F3E] text-white px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 border-t border-slate-700 shrink-0">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowNavigator(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-slate-500 bg-[#1B2531] hover:bg-[#2E3C4E] text-xs sm:text-sm font-semibold cursor-pointer"
+          >
+            <Grid className="w-4 h-4 text-[#FF9900]" />
+            <span>Navigator</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowReviewScreen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-slate-500 bg-[#1B2531] hover:bg-[#2E3C4E] text-xs sm:text-sm font-semibold cursor-pointer"
+          >
+            <LayoutList className="w-4 h-4 text-slate-300" />
+            <span className="hidden sm:inline">Item Review &amp; Submit</span>
+            <span className="sm:hidden">Review</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            disabled={currentIdx === 0}
+            onClick={() => goToIndex(currentIdx - 1)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded border border-slate-500 bg-[#1B2531] hover:bg-[#2E3C4E] disabled:opacity-40 text-xs sm:text-sm font-semibold cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Previous</span>
+          </button>
+
+          {currentIdx < activeQuestions.length - 1 ? (
+            <button
+              type="button"
+              onClick={() => goToIndex(currentIdx + 1)}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs sm:text-sm font-extrabold cursor-pointer"
+            >
+              <span>Next</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowReviewScreen(true)}
+              className="inline-flex items-center gap-1.5 px-5 py-2 rounded bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs sm:text-sm font-extrabold cursor-pointer"
+            >
+              <span>Review &amp; Submit</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </footer>
+
+      {/* Navigator Slide-Over Drawer */}
+      {showNavigator && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex justify-end">
+          <div className="bg-white w-full max-w-md h-full flex flex-col shadow-2xl">
+            <div className="bg-[#232F3E] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-base">Question Navigator</h2>
+                <p className="text-xs text-slate-300">
+                  Chọn số câu để di chuyển nhanh ({answeredCount}/{activeQuestions.length} hoàn
+                  thành)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNavigator(false)}
+                className="p-1.5 rounded hover:bg-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center gap-1.5 bg-slate-50">
+              {[
+                { id: 'all', label: 'Tất cả' },
+                { id: 'unanswered', label: 'Chưa xong' },
+                { id: 'flagged', label: `Flag (${session.flagged.length})` },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setNavFilter(tab.id as 'all' | 'unanswered' | 'flagged')}
+                  className={`px-3 py-1 rounded text-xs font-semibold cursor-pointer ${
+                    navFilter === tab.id
+                      ? 'bg-[#232F3E] text-white'
+                      : 'bg-white border border-slate-300 text-slate-700'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 grid grid-cols-5 gap-2 content-start">
+              {navQuestions.map(({ q, idx }) => {
+                const isCurrent = idx === currentIdx;
+                const answered = isQuestionAnswered(q, session.answers[q.number]);
+                const partial = isQuestionPartiallyAnswered(q, session.answers[q.number]);
+                const flagged = session.flagged.includes(q.number);
+
+                return (
+                  <button
+                    key={q.number}
+                    type="button"
+                    onClick={() => goToIndex(idx)}
+                    className={`relative h-11 rounded border font-bold text-sm transition cursor-pointer ${
+                      isCurrent
+                        ? 'bg-[#232F3E] text-white border-[#FF9900] ring-2 ring-[#FF9900]'
+                        : answered
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                          : partial
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {q.number}
+                    {flagged && (
+                      <Flag className="w-3 h-3 text-[#FF9900] fill-[#FF9900] absolute top-1 right-1" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="p-4 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-600 flex flex-wrap gap-3">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-3 h-3 rounded bg-[#232F3E] inline-block" /> Đang xem
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-3 h-3 rounded bg-emerald-100 border border-emerald-400 inline-block" />{' '}
+                Đã chọn
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-3 h-3 rounded bg-white border border-slate-300 inline-block" />{' '}
+                Chưa làm
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Flag className="w-3 h-3 text-[#FF9900] fill-[#FF9900]" /> Flagged
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Scratchpad Modal */}
+      {showScratchpad && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#232F3E] text-white px-4 py-3 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <NotebookPen className="w-4 h-4 text-[#FF9900]" />
+                <span>Candidate Scratchpad (Nháp điện tử)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowScratchpad(false)}
+                className="p-1 rounded hover:bg-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <textarea
+                rows={8}
+                value={session.scratchpad}
+                onChange={(e) =>
+                  onUpdateSession({ ...session, scratchpad: e.target.value })
+                }
+                placeholder="Ghi chú nhanh từ khóa dịch vụ AWS, loại trừ đáp án hoặc tính toán..."
+                className="w-full p-3 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowScratchpad(false)}
+                  className="px-4 py-1.5 rounded bg-[#232F3E] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Đóng nháp
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
