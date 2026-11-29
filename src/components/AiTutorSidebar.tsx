@@ -445,22 +445,24 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
 
   return (
     <>
-      {/* Floating Google Gemini Pill Toggle (when closed) */}
+      {/* Compact Circular Google Gemini Corner Toggle (when closed) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => onToggleOpen(true)}
-          aria-label="Mở Gemini AI Tutor"
-          className="no-print fixed bottom-16 right-5 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white hover:bg-[#F8FAFD] text-[#1F1F1F] shadow-lg border border-slate-200 text-xs sm:text-sm font-semibold transition hover:shadow-xl hover:scale-[1.02] cursor-pointer"
+          aria-label="Mở Gemini AWS Tutor"
+          title={
+            hasApiKey
+              ? 'Mở Gemini AWS Tutor (Đã kết nối)'
+              : 'Mở Gemini AWS Tutor (Chưa nhập API Key)'
+          }
+          className="no-print fixed bottom-3 right-3 z-40 w-10 h-10 rounded-full bg-white hover:bg-[#F8FAFD] shadow-md border border-slate-200 flex items-center justify-center transition hover:shadow-lg hover:scale-105 cursor-pointer"
         >
           <GeminiSparkleIcon className="w-5 h-5" />
-          <span className="bg-gradient-to-r from-[#4285F4] via-[#8E75FF] to-[#D96570] bg-clip-text text-transparent font-bold">
-            Gemini
-          </span>
-          <span className="text-xs text-slate-600 font-medium hidden sm:inline">AWS Tutor</span>
           <span
-            className={`w-2 h-2 rounded-full ${hasApiKey ? 'bg-emerald-500' : 'bg-amber-400'}`}
-            title={hasApiKey ? 'Gemini API Key đã sẵn sàng' : 'Chưa nhập Gemini API Key'}
+            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-white ${
+              hasApiKey ? 'bg-emerald-500' : 'bg-amber-400'
+            }`}
           />
         </button>
       )}
