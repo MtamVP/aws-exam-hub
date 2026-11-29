@@ -10,6 +10,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  RefreshCw,
   Send,
   Settings,
   ShieldAlert,
@@ -25,9 +26,11 @@ import {
 } from '../types/ai';
 import {
   GEMINI_MODELS,
+  GeminiModelMeta,
   NATIVE_LANGUAGES,
   buildQuestionSystemPrompt,
   clearAiApiKey,
+  fetchAvailableGeminiModels,
   loadAiSettings,
   saveAiSettings,
   sendGeminiChatRequest,
@@ -178,6 +181,8 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
   const [showApiKey, setShowApiKey] = useState(false);
 
   const [testingConn, setTestingConn] = useState(false);
+  const [syncingModels, setSyncingModels] = useState(false);
+  const [liveModels, setLiveModels] = useState<GeminiModelMeta[]>([]);
   const [connStatus, setConnStatus] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -196,9 +201,17 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
   const lastAutoPromptIdRef = useRef<string | null>(null);
 
   const hasApiKey = Boolean(settings.apiKey.trim());
+  const availableModelOptions = useMemo(() => {
+    const seen = new Set(GEMINI_MODELS.map((m) => m.id));
+    const extras = liveModels
+      .filter((m) => !seen.has(m.id))
+      .map((m) => ({ ...m, badge: 'Từ API Key' }));
+    return [...GEMINI_MODELS, ...extras];
+  }, [liveModels]);
+
   const activeModelMeta = useMemo(
-    () => GEMINI_MODELS.find((m) => m.id === settings.model),
-    [settings.model],
+    () => availableModelOptions.find((m) => m.id === settings.model),
+    [availableModelOptions, settings.model],
   );
 
   // Sync when settings are changed externally (e.g. native language switcher in ScoreReport)
@@ -230,7 +243,7 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
   const handleSaveSettings = () => {
     const cleaned: AiSettings = {
       apiKey: draftSettings.apiKey.trim(),
-      model: draftSettings.model.trim() || 'gemini-2.5-flash',
+      model: draftSettings.model.trim() || 'gemini-3.5-flash-lite',
       nativeLanguage: draftSettings.nativeLanguage,
     };
     saveAiSettings(cleaned);
@@ -242,6 +255,26 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
     });
     if (cleaned.apiKey) {
       setTimeout(() => setShowSettings(false), 500);
+    }
+  };
+
+  const handleSyncModels = async () => {
+    setSyncingModels(true);
+    setConnStatus(null);
+    try {
+      const fetched = await fetchAvailableGeminiModels(draftSettings.apiKey);
+      setLiveModels(fetched);
+      setConnStatus({
+        type: 'success',
+        text: `Đã đồng bộ ${fetched.length} model khả dụng từ Google Gemini API Key của bạn.`,
+      });
+    } catch (err) {
+      setConnStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Không thể đồng bộ danh sách model từ API Key.',
+      });
+    } finally {
+      setSyncingModels(false);
     }
   };
 
@@ -547,11 +580,26 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1.5">
-                    2. Chọn Model Gemini
-                  </label>
-                  <div className="space-y-1.5 mb-2">
-                    {GEMINI_MODELS.map((m) => (
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="text-xs font-bold text-[#1F1F1F]">
+                      2. Chọn Model Gemini
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleSyncModels}
+                      disabled={syncingModels || !draftSettings.apiKey.trim()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F0F4F9] hover:bg-[#E8F0FE] text-[#0B57D0] text-[11px] font-semibold transition disabled:opacity-50 cursor-pointer"
+                    >
+                      {syncingModels ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3 h-3" />
+                      )}
+                      <span>Đồng bộ model từ API Key</span>
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 mb-2 max-h-60 overflow-y-auto exam-scroll pr-0.5">
+                    {availableModelOptions.map((m) => (
                       <button
                         key={m.id}
                         type="button"
@@ -562,9 +610,20 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                             : 'bg-[#F8FAFD] border-slate-200 text-[#1F1F1F] hover:bg-[#F0F4F9]'
                         }`}
                       >
-                        <span>{m.label}</span>
+                        <div className="min-w-0 pr-2">
+                          <div className="truncate">{m.label}</div>
+                          <div className="text-[10px] font-mono text-slate-400 truncate">
+                            {m.id}
+                          </div>
+                        </div>
                         {m.badge && (
-                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                              m.badge === 'New'
+                                ? 'bg-[#E8F0FE] border-[#D2E3FC] text-[#0B57D0]'
+                                : 'bg-white border-slate-200 text-slate-600'
+                            }`}
+                          >
                             {m.badge}
                           </span>
                         )}
@@ -577,9 +636,12 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                     onChange={(e) =>
                       setDraftSettings((p) => ({ ...p, model: e.target.value }))
                     }
-                    placeholder="Hoặc nhập mã model Gemini khác..."
+                    placeholder="Hoặc nhập mã model Gemini khác (vd: gemini-3.5-flash-lite)..."
                     className="w-full px-3 py-1.5 text-xs font-mono bg-[#F0F4F9] border border-slate-200 rounded-lg"
                   />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Nếu gặp lỗi 404 do suffix preview của Google AI Studio, hệ thống sẽ tự dò slug khớp hoặc bạn có thể bấm &ldquo;Đồng bộ model từ API Key&rdquo;.
+                  </p>
                 </div>
 
                 <div>

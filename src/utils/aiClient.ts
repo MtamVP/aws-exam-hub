@@ -18,9 +18,11 @@ export interface GeminiModelMeta {
 }
 
 export const GEMINI_MODELS: GeminiModelMeta[] = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', badge: 'Nhanh & Miễn phí tốt nhất' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', badge: 'Suy luận sâu nhất' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', badge: 'Ổn định & siêu nhanh' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', badge: 'New' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', badge: 'Mặc định' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
 ];
 
 export const NATIVE_LANGUAGES: Array<{
@@ -38,7 +40,7 @@ export const NATIVE_LANGUAGES: Array<{
 
 const DEFAULT_SETTINGS: AiSettings = {
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash-lite',
   nativeLanguage: 'vi',
 };
 
@@ -49,12 +51,15 @@ export function loadAiSettings(): AiSettings {
     const raw = window.localStorage.getItem(GEMINI_SETTINGS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AiSettings>;
+      const apiKey = typeof parsed.apiKey === 'string' ? parsed.apiKey : '';
+      const rawModel = typeof parsed.model === 'string' ? parsed.model.trim() : '';
+      const resolvedModel =
+        !rawModel || (!apiKey && rawModel === 'gemini-2.5-flash')
+          ? DEFAULT_SETTINGS.model
+          : rawModel;
       return {
-        apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
-        model:
-          typeof parsed.model === 'string' && parsed.model.trim()
-            ? parsed.model
-            : DEFAULT_SETTINGS.model,
+        apiKey,
+        model: resolvedModel,
         nativeLanguage: NATIVE_LANGUAGES.some((l) => l.code === parsed.nativeLanguage)
           ? (parsed.nativeLanguage as NativeLanguageCode)
           : 'vi',
@@ -232,12 +237,141 @@ function mapGeminiHttpError(status: number, bodyText: string): string {
     return `Gemini API Key không hợp lệ, bị thu hồi hoặc yêu cầu không hợp lệ (HTTP ${status}).${detail ? ` Chi tiết: ${detail}` : ''}`;
   }
   if (status === 429) {
-    return `Google Gemini tạm thời vượt hạn mức miễn phí (HTTP 429). Hãy đợi vài giây hoặc chọn model Gemini 2.5 Flash / 2.0 Flash.${detail ? ` (${detail})` : ''}`;
+    return `Google Gemini tạm thời vượt hạn mức miễn phí (HTTP 429). Hãy đợi vài giây hoặc chuyển sang Gemini 3.5 Flash-Lite / 3.1 Flash-Lite.${detail ? ` (${detail})` : ''}`;
   }
   if (status === 404) {
-    return `Model Gemini bạn chọn không tồn tại hoặc chưa khả dụng (HTTP 404). Hãy chọn "gemini-2.5-flash".${detail ? ` (${detail})` : ''}`;
+    return `Model Gemini bạn chọn không tồn tại hoặc chưa khả dụng với API Key này (HTTP 404). Hãy bấm "Đồng bộ model từ API Key" trong Cài đặt hoặc chọn "gemini-3.5-flash-lite".${detail ? ` (${detail})` : ''}`;
   }
   return `Lỗi từ Google Gemini (HTTP ${status})${detail ? `: ${detail}` : '.'}`;
+}
+
+function normalizeModelToken(value: string): string {
+  return value
+    .replace(/^models\//i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Fetches live generateContent-capable Gemini models available for the given API Key.
+ */
+export async function fetchAvailableGeminiModels(apiKey: string): Promise<GeminiModelMeta[]> {
+  const trimmed = apiKey.trim();
+  if (!trimmed) {
+    throw new Error('Vui lòng nhập Google Gemini API Key trước khi đồng bộ model.');
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+    trimmed,
+  )}&pageSize=100`;
+
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint);
+  } catch (err) {
+    throw new Error(
+      `Không thể tải danh sách model từ Google Gemini (${err instanceof Error ? err.message : 'Network error'}).`,
+    );
+  }
+
+  const rawText = await resp.text();
+  if (!resp.ok) {
+    throw new Error(mapGeminiHttpError(resp.status, rawText));
+  }
+
+  const data = JSON.parse(rawText) as {
+    models?: Array<{
+      name?: string;
+      displayName?: string;
+      supportedGenerationMethods?: string[];
+    }>;
+  };
+
+  return (data.models ?? [])
+    .filter((m) => m.name && m.supportedGenerationMethods?.includes('generateContent'))
+    .map((m) => {
+      const id = (m.name ?? '').replace(/^models\//i, '');
+      return {
+        id,
+        label: m.displayName?.trim() || id,
+      };
+    });
+}
+
+/**
+ * Resolves a requested curated model slug or display name against live API model IDs.
+ */
+export function resolveModelSlug(
+  requestedModel: string,
+  liveModels: GeminiModelMeta[],
+): string | null {
+  const reqRaw = requestedModel.trim().replace(/^models\//i, '');
+  if (!reqRaw || liveModels.length === 0) return null;
+  const reqLower = reqRaw.toLowerCase();
+
+  // 1. Exact ID match
+  const exact = liveModels.find((m) => m.id.toLowerCase() === reqLower);
+  if (exact) return exact.id;
+
+  // 2. Prefix match (e.g., gemini-3.5-flash-lite -> gemini-3.5-flash-lite-preview)
+  const prefix = liveModels.find(
+    (m) => m.id.toLowerCase().startsWith(reqLower) || reqLower.startsWith(m.id.toLowerCase()),
+  );
+  if (prefix) return prefix.id;
+
+  // 3. Normalized alphanumeric match against ID or display label
+  const normReq = normalizeModelToken(reqRaw);
+  if (!normReq) return null;
+
+  const curatedMatch = GEMINI_MODELS.find(
+    (c) => normalizeModelToken(c.id) === normReq || normalizeModelToken(c.label) === normReq,
+  );
+  const candidateTokens = curatedMatch
+    ? [normalizeModelToken(curatedMatch.id), normalizeModelToken(curatedMatch.label)]
+    : [normReq];
+
+  const normExact = liveModels.find((m) => {
+    const idTok = normalizeModelToken(m.id);
+    const lblTok = normalizeModelToken(m.label);
+    return candidateTokens.some((tok) => idTok === tok || lblTok === tok);
+  });
+  if (normExact) return normExact.id;
+
+  const normContains = liveModels.find((m) => {
+    const idTok = normalizeModelToken(m.id);
+    const lblTok = normalizeModelToken(m.label);
+    return candidateTokens.some(
+      (tok) => idTok.includes(tok) || tok.includes(idTok) || lblTok.includes(tok),
+    );
+  });
+  return normContains ? normContains.id : null;
+}
+
+async function postGenerateContent(
+  apiKey: string,
+  modelId: string,
+  payload: Record<string, unknown>,
+): Promise<{ status: number; ok: boolean; rawText: string }> {
+  const cleanId = modelId.trim().replace(/^models\//i, '');
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    cleanId,
+  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  let resp: Response;
+  try {
+    resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    throw new Error(
+      `Không thể kết nối tới Google Gemini (${err instanceof Error ? err.message : 'Network error'}).`,
+    );
+  }
+
+  const rawText = await resp.text();
+  return { status: resp.status, ok: resp.ok, rawText };
 }
 
 export async function sendGeminiChatRequest(
@@ -251,11 +385,7 @@ export async function sendGeminiChatRequest(
     throw new Error('Bạn chưa nhập Gemini API Key. Hãy mở Cài đặt (⚙) để dán key miễn phí từ Google AI Studio.');
   }
 
-  const model = settings.model.trim() || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model,
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
+  const requestedModel = settings.model.trim() || DEFAULT_SETTINGS.model;
   const contents = messages.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: m.content }],
@@ -269,29 +399,32 @@ export async function sendGeminiChatRequest(
     generationConfig.responseMimeType = options.responseMimeType;
   }
 
-  let resp: Response;
-  try {
-    resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents,
-        generationConfig,
-      }),
-    });
-  } catch (err) {
-    throw new Error(
-      `Không thể kết nối tới Google Gemini (${err instanceof Error ? err.message : 'Network error'}).`,
-    );
+  const payload: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+    generationConfig,
+  };
+
+  let result = await postGenerateContent(apiKey, requestedModel, payload);
+
+  // If the curated slug returns 404 (e.g. needs a -preview or date suffix), discover live models and retry once
+  if (!result.ok && result.status === 404) {
+    try {
+      const liveModels = await fetchAvailableGeminiModels(apiKey);
+      const resolved = resolveModelSlug(requestedModel, liveModels);
+      if (resolved && resolved.toLowerCase() !== requestedModel.replace(/^models\//i, '').toLowerCase()) {
+        result = await postGenerateContent(apiKey, resolved, payload);
+      }
+    } catch {
+      // Fall through to report the original 404 error clearly
+    }
   }
 
-  const rawText = await resp.text();
-  if (!resp.ok) {
-    throw new Error(mapGeminiHttpError(resp.status, rawText));
+  if (!result.ok) {
+    throw new Error(mapGeminiHttpError(result.status, result.rawText));
   }
 
-  const data = JSON.parse(rawText) as {
+  const data = JSON.parse(result.rawText) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
   const reply = data.candidates?.[0]?.content?.parts

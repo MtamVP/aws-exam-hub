@@ -36,8 +36,10 @@ import {
   computeTimeAllowedSeconds,
 } from '../src/utils/examBuilder';
 import {
+  GEMINI_MODELS,
   buildQuestionSystemPrompt,
   parseBilingualTranslationJson,
+  resolveModelSlug,
 } from '../src/utils/aiClient';
 
 function verifyExamIntegrity(
@@ -467,7 +469,36 @@ function verifyAiPromptSecurity() {
   check.equal(parsedTrans.optionBreakdowns['B']?.isCorrect, true);
   check.equal(parsedTrans.optionBreakdowns['A']?.isCorrect, false);
 
-  console.log('✔ Gemini BYOK systematic prompt & bilingual translation parser verified');
+  // Verify user's 5 curated Gemini models & live slug resolution
+  check.deepEqual(
+    GEMINI_MODELS.map((m) => m.id),
+    [
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+    ],
+  );
+  check.equal(GEMINI_MODELS[0].badge, 'New');
+
+  const mockLiveModels = [
+    { id: 'gemini-4-hydrogen-preview', label: 'Gemini 4 Hydrogen' },
+    { id: 'gemini-3.5-flash-lite-preview', label: 'Gemini 3.5 Flash-Lite Preview' },
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+  ];
+  check.equal(resolveModelSlug('gemini-3.8-flash', mockLiveModels), 'gemini-3.8-flash');
+  check.equal(
+    resolveModelSlug('gemini-3.5-flash-lite', mockLiveModels),
+    'gemini-3.5-flash-lite-preview',
+  );
+  check.equal(
+    resolveModelSlug('Gemini 4 Hydrogen', mockLiveModels),
+    'gemini-4-hydrogen-preview',
+  );
+  check.equal(resolveModelSlug('nonexistent-model', mockLiveModels), null);
+
+  console.log('✔ Gemini BYOK systematic prompt, curated models & live slug resolution verified');
 }
 
 verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
