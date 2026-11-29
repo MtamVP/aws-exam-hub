@@ -84,6 +84,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
   // Bilingual 2-pane review state (Zero-AI auto translation + optional Gemini deep breakdown)
   const [bilingualView, setBilingualView] = useState(true);
+  const [cardBilingualOverrides, setCardBilingualOverrides] = useState<Record<number, boolean>>({});
   const [autoTranslate, setAutoTranslate] = useState(true);
   const [freeTranslations, setFreeTranslations] = useState<
     Record<string, FreeQuestionTranslation>
@@ -207,8 +208,10 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   }, [exam.id, runFreeTranslateSingle]);
 
   const enqueueAutoTranslation = useCallback(
-    (q: ExamQuestion) => {
-      if (!bilingualView || !autoTranslate || quotaExhaustedRef.current) return;
+    (q: ExamQuestion, forceWhenCardOpen = false) => {
+      if ((!bilingualView && !forceWhenCardOpen) || !autoTranslate || quotaExhaustedRef.current) {
+        return;
+      }
       const lang = activeLangRef.current;
       const fKey = getFreeTranslationCacheKey(exam.id, q.number, lang);
       const gKey = getTranslationCacheKey(exam.id, q.number, lang);
@@ -226,6 +229,15 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
     },
     [autoTranslate, bilingualView, exam.id, processQueue],
   );
+
+  const handleToggleCardBilingual = (q: ExamQuestion) => {
+    const current = cardBilingualOverrides[q.number] ?? bilingualView;
+    const next = !current;
+    setCardBilingualOverrides((prev) => ({ ...prev, [q.number]: next }));
+    if (next) {
+      enqueueAutoTranslation(q, true);
+    }
+  };
 
   const handleManualFreeTranslate = (q: ExamQuestion) => {
     setQuotaExhausted(false);
@@ -649,7 +661,10 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                 <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
                   <button
                     type="button"
-                    onClick={() => setBilingualView(true)}
+                    onClick={() => {
+                      setBilingualView(true);
+                      setCardBilingualOverrides({});
+                    }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition ${
                       bilingualView
                         ? 'bg-[#232F3E] text-white shadow-2xs'
@@ -661,7 +676,10 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setBilingualView(false)}
+                    onClick={() => {
+                      setBilingualView(false);
+                      setCardBilingualOverrides({});
+                    }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition ${
                       !bilingualView
                         ? 'bg-[#232F3E] text-white shadow-2xs'
@@ -823,6 +841,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
             const cachedTranslation = translations[cacheKey];
             const isTranslating = translatingKey === cacheKey;
             const translateErr = translateErrors[cacheKey];
+            const isCardBilingual = cardBilingualOverrides[q.number] ?? bilingualView;
 
             return (
               <article
@@ -885,6 +904,23 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     )}
                     <button
                       type="button"
+                      onClick={() => handleToggleCardBilingual(q)}
+                      title={
+                        isCardBilingual
+                          ? 'Đang bật 2 màn hình — bấm để thu về 1 màn hình EN'
+                          : `Bật 2 màn hình song ngữ EN | ${nativeLang.toUpperCase()} cho câu này`
+                      }
+                      className={`no-print inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer transition ${
+                        isCardBilingual
+                          ? 'bg-[#232F3E] border-[#232F3E] text-white'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Columns2 className="w-3 h-3" />
+                      <span>2 màn hình</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onToggleBookmark(exam.id, q.number)}
                       className={`no-print inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
                         isBookmarked(exam.id, q.number)
@@ -933,14 +969,14 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                 {/* Split 2-Pane or Single-Pane Body */}
                 <div
                   className={
-                    bilingualView
+                    isCardBilingual
                       ? 'grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200'
                       : ''
                   }
                 >
                   {/* LEFT PANE: ORIGINAL ENGLISH (strictly protected from browser auto-translation) */}
                   <div translate="no" className="notranslate p-5 space-y-3.5">
-                    {bilingualView && (
+                    {isCardBilingual && (
                       <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2">
                         <span>EN · Original Exam (Chuẩn Tiếng Anh)</span>
                         <span className="text-[10px] font-medium normal-case text-slate-400">
@@ -1026,7 +1062,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                       </div>
                     )}
 
-                    {!bilingualView && (
+                    {!isCardBilingual && (
                       <div className="bg-amber-50/70 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
                         <strong className="text-[#9A3412]">Giải thích: </strong>
                         {q.explanation}
@@ -1035,7 +1071,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   </div>
 
                   {/* RIGHT PANE: ZERO-AI AUTO TRANSLATION + OPTIONAL GEMINI DEEP BREAKDOWN */}
-                  {bilingualView && (
+                  {isCardBilingual && (
                     <div translate="yes" className="p-5 space-y-4 bg-[#FAFBFD]">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
