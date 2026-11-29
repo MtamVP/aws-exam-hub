@@ -41,6 +41,13 @@ import {
   parseBilingualTranslationJson,
   resolveModelSlug,
 } from '../src/utils/aiClient';
+import {
+  isLikelyVietnamese,
+  protectAwsTerms,
+  restoreAwsTerms,
+  splitIntoChunks,
+  translateQuestionFree,
+} from '../src/utils/translator';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -501,16 +508,123 @@ function verifyAiPromptSecurity() {
   console.log('✔ Gemini BYOK systematic prompt, curated models & live slug resolution verified');
 }
 
-verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
-verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
-check.equal(AIF_C01_EXAM.questions[12].type, 'ordering');
-check.equal(AIF_C01_EXAM.questions[46].type, 'ordering');
-check.equal(AIF_C01_EXAM.questions[18].type, 'matching');
-check.equal(AIF_C01_EXAM.questions[49].type, 'matching');
-check.ok(AIF_C01_EXAM.questions[25].caseStudy && AIF_C01_EXAM.questions[27].caseStudy);
-verifyScoringEngine();
-verifyParsers();
-verifyPortableSessionRoundtrip();
-verifyExamBuilderAndShuffle();
-verifyAiPromptSecurity();
-console.log('\nALL VERIFICATION CHECKS PASSED!');
+async function verifyZeroAiTranslator() {
+  // 1. AWS technical terms & acronyms are masked and restored even if MT mutates token case/spacing
+  const rawPrompt =
+    'A company stores logs in Amazon S3 and encrypts objects with AWS KMS inside a private VPC using IAM and RAG with CapEx.';
+  const { masked, tokens } = protectAwsTerms(rawPrompt);
+  check.ok(tokens.includes('Amazon S3'), 'Amazon S3 protected');
+  check.ok(tokens.includes('AWS KMS'), 'AWS KMS protected');
+  check.ok(tokens.includes('VPC'), 'VPC protected');
+  check.ok(tokens.includes('IAM'), 'IAM protected');
+  check.ok(tokens.includes('RAG'), 'RAG protected');
+  check.ok(tokens.includes('CapEx'), 'CapEx protected');
+  check.ok(!masked.includes('Amazon S3'), 'Raw service name masked');
+
+  const simulatedMtOutput = masked
+    .replace('__AWS0__', '__aws0__')
+    .replace('__AWS1__', '__ AWS 1 __');
+  const restored = restoreAwsTerms(simulatedMtOutput, tokens);
+  check.ok(restored.includes('Amazon S3'), 'Amazon S3 restored despite lowercase MT');
+  check.ok(restored.includes('AWS KMS'), 'AWS KMS restored despite whitespace MT');
+
+  // 2. Sentence-aware chunking keeps chunks <= 420 chars and preserves words
+  const longText = Array.from({ length: 12 }, (_, i) => `Sentence number ${i + 1} explains an AWS security control for compliance auditing.`).join(' ');
+  const chunks = splitIntoChunks(longText, 420);
+  check.ok(chunks.length >= 2, 'Long text split into multiple chunks');
+  check.ok(chunks.every((c) => c.length <= 420), 'Every chunk respects maxChars <= 420');
+  check.equal(chunks.join(' '), longText, 'Rejoined chunks preserve exact words');
+
+  // 3. Vietnamese detection avoids translating built-in Vietnamese explanations
+  check.equal(isLikelyVietnamese('Chọn B vì Amazon S3 hỗ trợ lưu trữ đối tượng.'), true);
+  check.equal(
+    isLikelyVietnamese('Option B is correct because Amazon S3 provides object storage.'),
+    false,
+  );
+
+  // 4. Whole-question translation works for newly uploaded English PDF/JSON questions
+  const uploadedEnglishQ = {
+    number: 1,
+    type: 'single' as const,
+    scored: true,
+    domain: 'D1: Cloud Concepts',
+    caseStudy: {
+      title: 'Scenario 1',
+      content: 'An enterprise migrates workloads to AWS CloudFormation and Amazon EC2.',
+    },
+    prompt: 'Which service automates infrastructure provisioning on AWS?',
+    options: [
+      { id: 'A', text: 'AWS CloudFormation' },
+      { id: 'B', text: 'Amazon S3' },
+      { id: 'C', text: 'AWS Shield' },
+      { id: 'D', text: 'Amazon Route 53' },
+    ],
+    correctAnswer: ['A'],
+    explanation: 'AWS CloudFormation models and provisions AWS resources via templates.',
+  };
+
+  let callCount = 0;
+  const mockMt = async (chunk: string) => {
+    callCount += 1;
+    return { text: `[VI] ${chunk}`, engine: 'mymemory-free' as const };
+  };
+
+  const freeRes = await translateQuestionFree(uploadedEnglishQ, 'vi', mockMt);
+  check.equal(freeRes.engine, 'mymemory-free');
+  check.ok(
+    freeRes.translatedPrompt.startsWith('[VI] '),
+    'Uploaded question stem is translated',
+  );
+  check.ok(
+    freeRes.translatedCaseStudy?.includes('AWS CloudFormation') &&
+      freeRes.translatedCaseStudy?.includes('Amazon EC2'),
+    'Case study AWS services preserved',
+  );
+  check.ok(
+    freeRes.translatedOptions['A'].includes('AWS CloudFormation'),
+    'Option AWS service preserved',
+  );
+  check.ok(
+    freeRes.translatedExplanation?.startsWith('[VI] ') &&
+      freeRes.translatedExplanation?.includes('AWS CloudFormation'),
+    'English explanation on uploaded exam is automatically translated',
+  );
+  check.ok(callCount >= 7, 'Prompt, caseStudy, 4 options, and English explanation translated');
+
+  // When explanation is already Vietnamese and target is vi, skip MT for explanation
+  const builtinViQ = {
+    ...uploadedEnglishQ,
+    explanation: 'AWS CloudFormation giúp triển khai hạ tầng dưới dạng code (IaC).',
+  };
+  let viCallCount = 0;
+  const freeViRes = await translateQuestionFree(builtinViQ, 'vi', async (chunk) => {
+    viCallCount += 1;
+    return { text: `[VI] ${chunk}`, engine: 'mymemory-free' };
+  });
+  check.equal(freeViRes.translatedExplanation, builtinViQ.explanation);
+  check.equal(viCallCount, callCount - 1, 'Skipped unnecessary MT call on Vietnamese explanation');
+
+  console.log('✔ General-purpose Zero-AI bilingual translator verified');
+}
+
+async function main() {
+  verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
+  verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
+  check.equal(AIF_C01_EXAM.questions[12].type, 'ordering');
+  check.equal(AIF_C01_EXAM.questions[46].type, 'ordering');
+  check.equal(AIF_C01_EXAM.questions[18].type, 'matching');
+  check.equal(AIF_C01_EXAM.questions[49].type, 'matching');
+  check.ok(AIF_C01_EXAM.questions[25].caseStudy && AIF_C01_EXAM.questions[27].caseStudy);
+  verifyScoringEngine();
+  verifyParsers();
+  verifyPortableSessionRoundtrip();
+  verifyExamBuilderAndShuffle();
+  verifyAiPromptSecurity();
+  await verifyZeroAiTranslator();
+  console.log('\nALL VERIFICATION CHECKS PASSED!');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -41,3 +41,16 @@ export interface BilingualQuestionTranslation {
   examTrap: string;
   generatedAt: string;
 }
+
+export type FreeTranslationEngine = 'browser-offline' | 'mymemory-free' | 'cached';
+
+export interface FreeQuestionTranslation {
+  language: NativeLanguageCode;
+  engine: FreeTranslationEngine;
+  translatedPrompt: string;
+  translatedCaseStudy?: string;
+  translatedOptions: Record<string, string>;
+  translatedMatchingPrompts?: Record<string, string>;
+  translatedExplanation?: string;
+  generatedAt: string;
+}
