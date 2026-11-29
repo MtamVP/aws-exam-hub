@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { BUILTIN_EXAMS } from './data/exams';
+import { AiQuestionContext } from './types/ai';
 import {
   BookmarkEntry,
   Exam,
@@ -32,6 +33,7 @@ import { ExamLobby } from './components/ExamLobby';
 import { ExamRunner } from './components/ExamRunner';
 import { ScoreReport } from './components/ScoreReport';
 import { ImportExamModal } from './components/ImportExamModal';
+import { AiAutoPromptRequest, AiTutorSidebar } from './components/AiTutorSidebar';
 
 type ViewState =
   | { name: 'dashboard' }
@@ -55,6 +57,9 @@ export const App: React.FC = () => {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [aiSidebarOpen, setAiSidebarOpen] = useState(false);
+  const [aiContext, setAiContext] = useState<AiQuestionContext | null>(null);
+  const [aiAutoPrompt, setAiAutoPrompt] = useState<AiAutoPromptRequest | null>(null);
 
   const allExams = useMemo(() => [...BUILTIN_EXAMS, ...customExams], [customExams]);
 
@@ -294,6 +299,8 @@ export const App: React.FC = () => {
               onUpdateSession={handleUpdateSession}
               onSubmitSession={handleSubmitSession}
               onSaveAndExit={handleSaveAndExit}
+              onSyncAiContext={setAiContext}
+              onOpenAiTutor={() => setAiSidebarOpen(true)}
             />
           );
         })()}
@@ -341,6 +348,22 @@ export const App: React.FC = () => {
                   customQuestionSubset: missedNums,
                 })
               }
+              onAskAiQuestion={(q, userAns) => {
+                setAiContext({
+                  examCode: exam.code,
+                  examTitle: exam.title,
+                  question: q,
+                  userAnswer: userAns,
+                  isStrictExam: false,
+                  revealOfficialAnswer: true,
+                });
+                setAiAutoPrompt({
+                  id: `ask_${exam.id}_${q.number}_${Date.now()}`,
+                  text: `Giải thích chi tiết Question ${q.number}: tại sao đáp án đúng lại đúng, tại sao các lựa chọn còn lại sai và mẹo nhớ nhanh cho kỳ thi ${exam.code}.`,
+                  spoilerFree: false,
+                });
+                setAiSidebarOpen(true);
+              }}
             />
           );
         })()}
@@ -352,6 +375,14 @@ export const App: React.FC = () => {
           onImportExams={handleImportExams}
         />
       )}
+
+      <AiTutorSidebar
+        isOpen={aiSidebarOpen}
+        onToggleOpen={setAiSidebarOpen}
+        questionContext={view.name === 'dashboard' || view.name === 'lobby' ? null : aiContext}
+        autoPrompt={aiAutoPrompt}
+        onConsumeAutoPrompt={() => setAiAutoPrompt(null)}
+      />
     </>
   );
 };

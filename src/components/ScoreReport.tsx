@@ -9,10 +9,11 @@ import {
   Printer,
   RotateCcw,
   Search,
+  Sparkles,
   Target,
   XCircle,
 } from 'lucide-react';
-import { Exam, ExamAttempt, ExamQuestion } from '../types/exam';
+import { Exam, ExamAttempt, ExamQuestion, UserAnswer } from '../types/exam';
 import {
   formatAnswerSummary,
   formatCorrectAnswer,
@@ -27,6 +28,7 @@ interface ScoreReportProps {
   onBackToDashboard: () => void;
   onRetakeFull: () => void;
   onPracticeIncorrect: (missedQuestionNumbers: number[]) => void;
+  onAskAiQuestion?: (q: ExamQuestion, userAns?: UserAnswer) => void;
 }
 
 export const ScoreReport: React.FC<ScoreReportProps> = ({
@@ -37,6 +39,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   onBackToDashboard,
   onRetakeFull,
   onPracticeIncorrect,
+  onAskAiQuestion,
 }) => {
   const [filterType, setFilterType] = useState<
     'all' | 'incorrect' | 'correct' | 'flagged' | 'scored' | 'unscored'
@@ -514,6 +517,17 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                         </>
                       )}
                     </button>
+                    {onAskAiQuestion && (
+                      <button
+                        type="button"
+                        onClick={() => onAskAiQuestion(q, userAns)}
+                        title="Hỏi Trợ lý AI phân tích chi tiết câu này"
+                        className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#232F3E] hover:bg-[#161E27] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3 text-[#FF9900]" />
+                        <span>Hỏi AI</span>
+                      </button>
+                    )}
                   </div>
                 </div>
 

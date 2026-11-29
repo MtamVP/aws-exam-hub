@@ -20,10 +20,12 @@ import {
   Play,
   Save,
   Shuffle,
+  Sparkles,
   Sun,
   X,
   XCircle,
 } from 'lucide-react';
+import { AiQuestionContext } from '../types/ai';
 import { Exam, ExamQuestion, ExamSession, UserAnswer } from '../types/exam';
 import {
   formatCorrectAnswer,
@@ -48,6 +50,8 @@ interface ExamRunnerProps {
   onUpdateSession: (session: ExamSession) => void;
   onSubmitSession: (finalSession: ExamSession) => void;
   onSaveAndExit: (session: ExamSession) => void;
+  onSyncAiContext?: (ctx: AiQuestionContext | null) => void;
+  onOpenAiTutor?: () => void;
 }
 
 export const ExamRunner: React.FC<ExamRunnerProps> = ({
@@ -58,6 +62,8 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   onUpdateSession,
   onSubmitSession,
   onSaveAndExit,
+  onSyncAiContext,
+  onOpenAiTutor,
 }) => {
   const [showTimer, setShowTimer] = useState(true);
   const [fontSizeIdx, setFontSizeIdx] = useState<0 | 1 | 2>(1);
@@ -116,6 +122,30 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
       onSubmitSession(session);
     }
   }, [session, onSubmitSession]);
+
+  // Sync live question context to BYOK AI Tutor Sidebar
+  useEffect(() => {
+    if (!onSyncAiContext || !currentQuestion) return;
+    const isChecked =
+      (session.mode === 'practice' || session.mode === 'review') &&
+      Boolean(checkedQuestions[currentQuestion.number]);
+    onSyncAiContext({
+      examCode: exam.code,
+      examTitle: exam.title,
+      question: currentQuestion,
+      userAnswer: session.answers[currentQuestion.number],
+      isStrictExam: session.mode === 'exam' || session.mode === 'sprint',
+      revealOfficialAnswer: isChecked,
+    });
+  }, [
+    onSyncAiContext,
+    exam.code,
+    exam.title,
+    currentQuestion,
+    session.answers,
+    session.mode,
+    checkedQuestions,
+  ]);
 
   const isFlagged = currentQuestion ? session.flagged.includes(currentQuestion.number) : false;
 
@@ -476,6 +506,17 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           >
             {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
+
+          {onOpenAiTutor && (
+            <button
+              type="button"
+              onClick={onOpenAiTutor}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-[#FF9900] bg-[#232F3E] hover:bg-[#161E27] text-white text-xs font-bold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#FF9900]" />
+              <span>Hỏi AI</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-3 text-xs text-slate-600">

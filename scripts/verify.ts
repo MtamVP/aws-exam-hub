@@ -35,6 +35,7 @@ import {
   buildQuestionOrder,
   computeTimeAllowedSeconds,
 } from '../src/utils/examBuilder';
+import { buildQuestionSystemPrompt } from '../src/utils/aiClient';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -379,6 +380,61 @@ function verifyExamBuilderAndShuffle() {
   console.log('✔ Smart shuffle (Case Study grouping), option shuffle, ESL +30m & untimed verified');
 }
 
+function verifyAiPromptSecurity() {
+  const q1 = CLF_C02_EXAM.questions[0];
+
+  // Spoiler-free mode during live exam must NEVER include Official Correct Answer or Reference Explanation
+  const livePrompt = buildQuestionSystemPrompt(
+    {
+      examCode: 'CLF-C02',
+      examTitle: CLF_C02_EXAM.title,
+      question: q1,
+      userAnswer: { selected: ['A'] },
+      isStrictExam: true,
+      revealOfficialAnswer: false,
+    },
+    'vi',
+    false,
+  );
+  check.ok(livePrompt.includes('CRITICAL SPOILER RULE'), 'Live prompt must include spoiler guard');
+  check.ok(!livePrompt.includes('Official Correct Answer:'), 'Live prompt must not leak answer');
+  check.ok(!livePrompt.includes('Reference Explanation:'), 'Live prompt must not leak explanation');
+
+  // Hint mode even when revealOfficialAnswer is true must still suppress answer
+  const hintPrompt = buildQuestionSystemPrompt(
+    {
+      examCode: 'CLF-C02',
+      examTitle: CLF_C02_EXAM.title,
+      question: q1,
+      userAnswer: { selected: ['A'] },
+      isStrictExam: false,
+      revealOfficialAnswer: true,
+    },
+    'vi',
+    true,
+  );
+  check.ok(hintPrompt.includes('CRITICAL SPOILER RULE'), 'Hint prompt must include spoiler guard');
+  check.ok(!hintPrompt.includes('Official Correct Answer:'), 'Hint prompt must not leak answer');
+
+  // Full explanation mode on Score Report / after Check Answer includes official answer & explanation
+  const fullPrompt = buildQuestionSystemPrompt(
+    {
+      examCode: 'CLF-C02',
+      examTitle: CLF_C02_EXAM.title,
+      question: q1,
+      userAnswer: { selected: ['A'] },
+      isStrictExam: false,
+      revealOfficialAnswer: true,
+    },
+    'vi',
+    false,
+  );
+  check.ok(fullPrompt.includes('Official Correct Answer: B'), 'Full prompt includes official answer');
+  check.ok(fullPrompt.includes('Reference Explanation:'), 'Full prompt includes Vietnamese explanation');
+
+  console.log('✔ BYOK AI prompt builder verified (spoiler-free guard + full Score Report explanation)');
+}
+
 verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
 verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
 check.equal(AIF_C01_EXAM.questions[12].type, 'ordering');
@@ -390,4 +446,5 @@ verifyScoringEngine();
 verifyParsers();
 verifyPortableSessionRoundtrip();
 verifyExamBuilderAndShuffle();
+verifyAiPromptSecurity();
 console.log('\nALL VERIFICATION CHECKS PASSED!');
