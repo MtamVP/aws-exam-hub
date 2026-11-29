@@ -37,8 +37,10 @@ import {
 import {
   TranslationQuotaError,
   getFreeTranslationCacheKey,
+  isLikelyVietnamese,
   loadFreeQuestionCache,
   saveFreeQuestionCache,
+  segmentAwsTerms,
   translateQuestionFree,
 } from '../utils/translator';
 import {
@@ -47,6 +49,25 @@ import {
   formatDuration,
 } from '../utils/scoring';
 import { GeminiSparkleIcon } from './AiTutorSidebar';
+
+type BilingualEngineMode = 'chrome-native' | 'api-auto';
+
+const AwsTranslatableText: React.FC<{ text: string }> = React.memo(({ text }) => {
+  const segments = useMemo(() => segmentAwsTerms(text), [text]);
+  return (
+    <>
+      {segments.map((seg, idx) =>
+        seg.isAwsTerm ? (
+          <span key={idx} translate="no" className="notranslate font-medium">
+            {seg.text}
+          </span>
+        ) : (
+          <span key={idx}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+});
 
 interface ScoreReportProps {
   exam: Exam;
@@ -82,8 +103,9 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedQNum, setCopiedQNum] = useState<number | null>(null);
 
-  // Bilingual 2-pane review state (Zero-AI auto translation + optional Gemini deep breakdown)
+  // Bilingual 2-pane review state (Chrome 1-side native translate + Zero-AI API auto + optional Gemini deep breakdown)
   const [bilingualView, setBilingualView] = useState(true);
+  const [translationEngine, setTranslationEngine] = useState<BilingualEngineMode>('chrome-native');
   const [cardBilingualOverrides, setCardBilingualOverrides] = useState<Record<number, boolean>>({});
   const [autoTranslate, setAutoTranslate] = useState(true);
   const [freeTranslations, setFreeTranslations] = useState<
@@ -209,7 +231,12 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
   const enqueueAutoTranslation = useCallback(
     (q: ExamQuestion, forceWhenCardOpen = false) => {
-      if ((!bilingualView && !forceWhenCardOpen) || !autoTranslate || quotaExhaustedRef.current) {
+      if (
+        translationEngine !== 'api-auto' ||
+        (!bilingualView && !forceWhenCardOpen) ||
+        !autoTranslate ||
+        quotaExhaustedRef.current
+      ) {
         return;
       }
       const lang = activeLangRef.current;
@@ -227,7 +254,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
       queueRef.current.push(q);
       void processQueue();
     },
-    [autoTranslate, bilingualView, exam.id, processQueue],
+    [autoTranslate, bilingualView, exam.id, processQueue, translationEngine],
   );
 
   const handleToggleCardBilingual = (q: ExamQuestion) => {
@@ -336,9 +363,16 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
     return map;
   }, [reviewedQuestions]);
 
-  // Observe visible question cards so bilingual translation runs automatically without user clicks
+  // Observe visible question cards when API auto-translate mode is active
   useEffect(() => {
-    if (!bilingualView || !autoTranslate || quotaExhausted) return;
+    if (
+      translationEngine !== 'api-auto' ||
+      !bilingualView ||
+      !autoTranslate ||
+      quotaExhausted
+    ) {
+      return;
+    }
     if (typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(
@@ -356,7 +390,15 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
     cardRefsMap.current.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [bilingualView, autoTranslate, quotaExhausted, nativeLang, questionByNum, enqueueAutoTranslation]);
+  }, [
+    translationEngine,
+    bilingualView,
+    autoTranslate,
+    quotaExhausted,
+    nativeLang,
+    questionByNum,
+    enqueueAutoTranslation,
+  ]);
 
   const handleBatchFreeTranslate = async () => {
     if (batchProgress) {
@@ -396,7 +438,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   return (
     <div className="min-h-screen bg-[#F2F3F3] flex flex-col">
       {/* Top Bar */}
-      <header className="bg-[#232F3E] text-white border-b-4 border-[#FF9900] no-print">
+      <header translate="no" className="notranslate bg-[#232F3E] text-white border-b-4 border-[#FF9900] no-print">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -450,7 +492,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Official Score Card */}
-        <section className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden">
+        <section translate="no" className="notranslate bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden">
           <div
             className={`px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b ${
               attempt.passed
@@ -574,7 +616,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
         </section>
 
         {/* Domain Performance Breakdown */}
-        <section className="bg-white rounded-lg border border-slate-200 p-6 shadow-xs">
+        <section translate="no" className="notranslate bg-white rounded-lg border border-slate-200 p-6 shadow-xs">
           <h2 className="text-base font-bold text-[#16191F] mb-1">
             Phân Tích Theo Từng Domain (Scored Questions Only)
           </h2>
@@ -642,7 +684,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
         {/* Detailed Question-by-Question Review (2-Pane Bilingual Option) */}
         <section className="space-y-4">
-          <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-xs space-y-3 no-print">
+          <div translate="no" className="notranslate bg-white rounded-lg border border-slate-200 p-4 shadow-xs space-y-3 no-print">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[#16191F]">
@@ -650,8 +692,8 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                 </h2>
                 <p className="text-xs text-slate-500">
                   Màn hình trái giữ nguyên <strong>Tiếng Anh chuẩn thi thật</strong> · Màn hình phải
-                  tự động dịch sang <strong>{nativeLangMeta.name}</strong> miễn phí (0 AI, dùng cho
-                  mọi đề kể cả PDF/JSON mới tải lên). Gemini chỉ dùng khi bạn bấm{' '}
+                  hỗ trợ <strong>Google Dịch tích hợp Chrome (chỉ 1 bên · 0 giới hạn)</strong> hoặc
+                  dịch API tự động (0 AI). Gemini chỉ dùng khi bấm{' '}
                   <strong>Phân tích sâu A/B/C/D</strong>.
                 </p>
               </div>
@@ -691,6 +733,34 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   </button>
                 </div>
 
+                {/* Engine Mode Switcher: 1-side Chrome Translate vs Free API Auto */}
+                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setTranslationEngine('chrome-native')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition ${
+                      translationEngine === 'chrome-native'
+                        ? 'bg-[#0B57D0] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Languages className="w-3.5 h-3.5" />
+                    <span>Google Dịch Chrome (0 giới hạn)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTranslationEngine('api-auto')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold cursor-pointer transition ${
+                      translationEngine === 'api-auto'
+                        ? 'bg-[#0B57D0] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Tự dịch API (0 AI)</span>
+                  </button>
+                </div>
+
                 <div className="inline-flex items-center gap-1.5 border border-slate-300 rounded-md px-2.5 py-1 bg-white">
                   <Languages className="w-3.5 h-3.5 text-[#0B57D0]" />
                   <select
@@ -698,7 +768,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     onChange={(e) =>
                       handleChangeNativeLang(e.target.value as NativeLanguageCode)
                     }
-                    title="Chọn ngôn ngữ bản ngữ để dịch"
+                    title="Chọn ngôn ngữ bản ngữ (dùng cho Tự dịch API & Gemini)"
                     className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none cursor-pointer"
                   >
                     {NATIVE_LANGUAGES.map((l) => (
@@ -709,7 +779,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   </select>
                 </div>
 
-                {bilingualView && (
+                {translationEngine === 'api-auto' && (
                   <>
                     <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer select-none">
                       <input
@@ -749,7 +819,20 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
               </div>
             </div>
 
-            {bilingualView && quotaExhausted && (
+            {translationEngine === 'chrome-native' && (
+              <div className="bg-[#E8F0FE]/70 border border-[#C2D7FA] rounded-md px-3 py-2 text-xs text-[#1E3A8A] flex items-start gap-2">
+                <Languages className="w-4 h-4 text-[#0B57D0] shrink-0 mt-0.5" />
+                <span>
+                  <strong>Chế độ Google Dịch Chrome (chỉ dịch khung phải · 0 giới hạn):</strong>{' '}
+                  Bấm <strong>Chuột phải → Dịch sang Tiếng Việt</strong> (hoặc biểu tượng Dịch trên
+                  thanh địa chỉ Chrome). Toàn bộ <strong>khung trái Tiếng Anh gốc</strong>, tiêu đề
+                  và <strong>tên dịch vụ AWS</strong> đã được khóa giữ nguyên bản; bấm nút{' '}
+                  <strong>2 màn hình</strong> ở từng câu không làm mất phần đã dịch.
+                </span>
+              </div>
+            )}
+
+            {translationEngine === 'api-auto' && bilingualView && quotaExhausted && (
               <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-900 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>
@@ -854,9 +937,10 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   isCorrect ? 'border-slate-200' : 'border-rose-300'
                 }`}
               >
-                {/* Question Card Header */}
+                {/* Question Card Header (locked from browser translation) */}
                 <div
-                  className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                  translate="no"
+                  className={`notranslate px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
                     isCorrect
                       ? 'bg-emerald-50/60 border-emerald-100'
                       : 'bg-rose-50/70 border-rose-200'
@@ -1069,205 +1153,232 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     )}
                   </div>
 
-                  {/* RIGHT PANE: ZERO-AI AUTO TRANSLATION + OPTIONAL GEMINI DEEP BREAKDOWN */}
-                  {isCardBilingual && (
-                    <div className="p-5 space-y-4 bg-[#FAFBFD]">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B57D0]">
-                            {nativeLangMeta.name} · Song ngữ
+                  {/* RIGHT PANE: ALWAYS MOUNTED & TOGGLED VIA CSS `hidden` SO CHROME TRANSLATE NEVER CAUSES removeChild CRASHES */}
+                  <div
+                    className={
+                      isCardBilingual ? 'p-5 space-y-4 bg-[#FAFBFD]' : 'hidden'
+                    }
+                  >
+                    <div
+                      translate="no"
+                      className="notranslate flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B57D0]">
+                          {translationEngine === 'chrome-native' && !cachedTranslation
+                            ? 'Bản dịch · Chrome Google Translate'
+                            : `${nativeLangMeta.name} · Song ngữ`}
+                        </span>
+                        {cachedTranslation ? (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold">
+                            Gemini · Phân tích sâu
                           </span>
-                          {cachedTranslation ? (
-                            <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 text-[10px] font-bold">
-                              Gemini · Phân tích sâu
-                            </span>
-                          ) : freeTrans ? (
-                            <span
-                              title={
-                                freeTrans.engine === 'browser-offline'
-                                  ? 'Dịch offline bằng trình duyệt (0 AI)'
-                                  : freeTrans.engine === 'mymemory-free'
-                                    ? 'Dịch tự động miễn phí MyMemory (0 AI)'
-                                    : 'Lấy từ bộ nhớ cache cục bộ (0 AI)'
-                              }
-                              className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold"
-                            >
-                              Tự dịch · 0 AI
-                            </span>
-                          ) : null}
-                        </div>
+                        ) : translationEngine === 'chrome-native' ? (
+                          <span
+                            title="Khung này mở cho Google Dịch tích hợp của Chrome (tự giữ nguyên tên dịch vụ AWS)"
+                            className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold"
+                          >
+                            Google Dịch · 1 bên
+                          </span>
+                        ) : freeTrans ? (
+                          <span
+                            title={
+                              freeTrans.engine === 'browser-offline'
+                                ? 'Dịch offline bằng trình duyệt (0 AI)'
+                                : freeTrans.engine === 'mymemory-free'
+                                  ? 'Dịch tự động miễn phí MyMemory (0 AI)'
+                                  : 'Lấy từ bộ nhớ cache cục bộ (0 AI)'
+                            }
+                            className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold"
+                          >
+                            Tự dịch · 0 AI
+                          </span>
+                        ) : null}
+                      </div>
 
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {!cachedTranslation && (
-                            <button
-                              type="button"
-                              disabled={isFreeTranslating}
-                              onClick={() => handleManualFreeTranslate(q)}
-                              className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition"
-                            >
-                              {isFreeTranslating ? (
-                                <>
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                  <span>Đang dịch...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <RefreshCw className="w-3 h-3" />
-                                  <span>{freeTrans ? 'Dịch lại (0 AI)' : 'Dịch nhanh (0 AI)'}</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {translationEngine === 'api-auto' && !cachedTranslation && (
                           <button
                             type="button"
-                            disabled={isTranslating}
-                            onClick={() => handleTranslateQuestion(q)}
-                            className="no-print inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F0FE] hover:bg-[#D2E3FC] text-[#0B57D0] text-[11px] font-bold cursor-pointer disabled:opacity-50 transition"
+                            disabled={isFreeTranslating}
+                            onClick={() => handleManualFreeTranslate(q)}
+                            className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition"
                           >
-                            {isTranslating ? (
+                            {isFreeTranslating ? (
                               <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                <span>Gemini đang phân tích...</span>
-                              </>
-                            ) : cachedTranslation ? (
-                              <>
-                                <RefreshCw className="w-3 h-3" />
-                                <span>Phân tích lại (Gemini)</span>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Đang dịch...</span>
                               </>
                             ) : (
                               <>
-                                <GeminiSparkleIcon className="w-3.5 h-3.5" />
-                                <span>Phân tích loại trừ (Gemini)</span>
+                                <RefreshCw className="w-3 h-3" />
+                                <span>{freeTrans ? 'Dịch lại (0 AI)' : 'Dịch nhanh (0 AI)'}</span>
                               </>
                             )}
                           </button>
-                        </div>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={isTranslating}
+                          onClick={() => handleTranslateQuestion(q)}
+                          className="no-print inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F0FE] hover:bg-[#D2E3FC] text-[#0B57D0] text-[11px] font-bold cursor-pointer disabled:opacity-50 transition"
+                        >
+                          {isTranslating ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Gemini đang phân tích...</span>
+                            </>
+                          ) : cachedTranslation ? (
+                            <>
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Phân tích lại (Gemini)</span>
+                            </>
+                          ) : (
+                            <>
+                              <GeminiSparkleIcon className="w-3.5 h-3.5" />
+                              <span>Phân tích loại trừ (Gemini)</span>
+                            </>
+                          )}
+                        </button>
                       </div>
+                    </div>
 
-                      {translateErr && (
-                        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-800 flex items-start gap-2">
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                          <span>{translateErr}</span>
-                        </div>
-                      )}
+                    {translateErr && (
+                      <div
+                        translate="no"
+                        className="notranslate bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-800 flex items-start gap-2"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{translateErr}</span>
+                      </div>
+                    )}
 
-                      {freeErr && !freeTrans && !cachedTranslation && (
-                        <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-900 flex items-start gap-2">
+                    {translationEngine === 'api-auto' &&
+                      freeErr &&
+                      !freeTrans &&
+                      !cachedTranslation && (
+                        <div
+                          translate="no"
+                          className="notranslate bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-xs text-amber-900 flex items-start gap-2"
+                        >
                           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
                           <span>{freeErr}</span>
                         </div>
                       )}
 
-                      {cachedTranslation ? (
-                        <div className="space-y-3.5">
-                          {cachedTranslation.translatedCaseStudy && (
-                            <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
-                              <strong>Tình huống (Case Study):</strong>{' '}
-                              {cachedTranslation.translatedCaseStudy}
-                            </div>
-                          )}
-
-                          {/* Translated Stem */}
-                          <div className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
-                            {cachedTranslation.translatedPrompt}
+                    {cachedTranslation ? (
+                      <div translate="no" className="notranslate space-y-3.5">
+                        {cachedTranslation.translatedCaseStudy && (
+                          <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
+                            <strong>Tình huống (Case Study):</strong>{' '}
+                            {cachedTranslation.translatedCaseStudy}
                           </div>
+                        )}
 
-                          {/* Key Clues */}
-                          {cachedTranslation.keyClues.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[11px] font-bold text-slate-500 mr-1">
-                                Từ khóa:
+                        {/* Translated Stem */}
+                        <div className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
+                          {cachedTranslation.translatedPrompt}
+                        </div>
+
+                        {/* Key Clues */}
+                        {cachedTranslation.keyClues.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-500 mr-1">
+                              Từ khóa:
+                            </span>
+                            {cachedTranslation.keyClues.map((clue, cIdx) => (
+                              <span
+                                key={cIdx}
+                                className="px-2 py-0.5 rounded-full bg-[#E8F0FE] text-[#0B57D0] text-[11px] font-semibold"
+                              >
+                                {clue}
                               </span>
-                              {cachedTranslation.keyClues.map((clue, cIdx) => (
-                                <span
-                                  key={cIdx}
-                                  className="px-2 py-0.5 rounded-full bg-[#E8F0FE] text-[#0B57D0] text-[11px] font-semibold"
-                                >
-                                  {clue}
-                                </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Translated Matching Prompts if matching question */}
+                        {q.type === 'matching' &&
+                          q.matchingPrompts &&
+                          cachedTranslation.translatedMatchingPrompts && (
+                            <div className="space-y-1.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
+                              <div className="font-bold text-slate-600 uppercase text-[10px]">
+                                Tình huống ghép cặp đã dịch:
+                              </div>
+                              {q.matchingPrompts.map((mp) => (
+                                <div key={mp.id} className="text-slate-800">
+                                  <strong>{mp.id}.</strong>{' '}
+                                  {cachedTranslation.translatedMatchingPrompts?.[mp.id] || mp.text}
+                                </div>
                               ))}
                             </div>
                           )}
 
-                          {/* Translated Matching Prompts if matching question */}
-                          {q.type === 'matching' &&
-                            q.matchingPrompts &&
-                            cachedTranslation.translatedMatchingPrompts && (
-                              <div className="space-y-1.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
-                                <div className="font-bold text-slate-600 uppercase text-[10px]">
-                                  Tình huống ghép cặp đã dịch:
-                                </div>
-                                {q.matchingPrompts.map((mp) => (
-                                  <div key={mp.id} className="text-slate-800">
-                                    <strong>{mp.id}.</strong>{' '}
-                                    {cachedTranslation.translatedMatchingPrompts?.[mp.id] || mp.text}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                          {/* Systematic Option-by-Option Breakdown (Translation + Why Right / Why Eliminated) */}
-                          <div className="space-y-2">
-                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              Phân tích có hệ thống từng lựa chọn:
-                            </div>
-                            {q.options.map((opt) => {
-                              const transOpt = cachedTranslation.translatedOptions[opt.id];
-                              const bd = cachedTranslation.optionBreakdowns[opt.id];
-                              const isRightOpt = q.correctAnswer?.includes(opt.id) ?? bd?.isCorrect;
-
-                              return (
-                                <div
-                                  key={opt.id}
-                                  className={`p-3 rounded-lg border text-xs space-y-1 ${
-                                    isRightOpt
-                                      ? 'bg-emerald-50/70 border-emerald-200'
-                                      : 'bg-white border-slate-200'
-                                  }`}
-                                >
-                                  <div className="flex items-start justify-between gap-2">
-                                    <div className="font-semibold text-[#1F1F1F]">
-                                      <span className="mr-1.5">{opt.id}.</span>
-                                      {transOpt || opt.text}
-                                    </div>
-                                    <span
-                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
-                                        isRightOpt
-                                          ? 'bg-emerald-600 text-white'
-                                          : 'bg-rose-100 text-rose-800'
-                                      }`}
-                                    >
-                                      {isRightOpt ? '✓ CHỌN' : '✗ LOẠI'}
-                                    </span>
-                                  </div>
-                                  {bd?.reason && (
-                                    <p className="text-slate-700 leading-relaxed">{bd.reason}</p>
-                                  )}
-                                </div>
-                              );
-                            })}
+                        {/* Systematic Option-by-Option Breakdown (Translation + Why Right / Why Eliminated) */}
+                        <div className="space-y-2">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            Phân tích có hệ thống từng lựa chọn:
                           </div>
+                          {q.options.map((opt) => {
+                            const transOpt = cachedTranslation.translatedOptions[opt.id];
+                            const bd = cachedTranslation.optionBreakdowns[opt.id];
+                            const isRightOpt = q.correctAnswer?.includes(opt.id) ?? bd?.isCorrect;
 
-                          {/* Exam Trap Callout */}
-                          {cachedTranslation.examTrap && (
-                            <div className="bg-amber-50 border-l-4 border-[#FF9900] rounded-r p-3 text-xs text-slate-800 leading-relaxed">
-                              <strong className="text-[#9A3412]">Bẫy thi &amp; Mẹo nhớ: </strong>
-                              {cachedTranslation.examTrap}
-                            </div>
-                          )}
+                            return (
+                              <div
+                                key={opt.id}
+                                className={`p-3 rounded-lg border text-xs space-y-1 ${
+                                  isRightOpt
+                                    ? 'bg-emerald-50/70 border-emerald-200'
+                                    : 'bg-white border-slate-200'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="font-semibold text-[#1F1F1F]">
+                                    <span className="mr-1.5">{opt.id}.</span>
+                                    {transOpt || opt.text}
+                                  </div>
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                                      isRightOpt
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'bg-rose-100 text-rose-800'
+                                    }`}
+                                  >
+                                    {isRightOpt ? '✓ CHỌN' : '✗ LOẠI'}
+                                  </span>
+                                </div>
+                                {bd?.reason && (
+                                  <p className="text-slate-700 leading-relaxed">{bd.reason}</p>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
-                      ) : freeTrans ? (
-                        <div className="space-y-3.5">
-                          {freeTrans.translatedCaseStudy && (
+
+                        {/* Exam Trap Callout */}
+                        {cachedTranslation.examTrap && (
+                          <div className="bg-amber-50 border-l-4 border-[#FF9900] rounded-r p-3 text-xs text-slate-800 leading-relaxed">
+                            <strong className="text-[#9A3412]">Bẫy thi &amp; Mẹo nhớ: </strong>
+                            {cachedTranslation.examTrap}
+                          </div>
+                        )}
+                      </div>
+                    ) : translationEngine === 'chrome-native' ? (
+                      <div className="space-y-3.5">
+                        <div lang="en" translate="yes" className="space-y-3.5">
+                          {q.caseStudy && (
                             <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
-                              <strong>Tình huống (Case Study):</strong>{' '}
-                              {freeTrans.translatedCaseStudy}
+                              <strong translate="no" className="notranslate">
+                                {q.caseStudy.title}:{' '}
+                              </strong>
+                              <AwsTranslatableText text={q.caseStudy.content} />
                             </div>
                           )}
 
                           <p className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
-                            {freeTrans.translatedPrompt}
+                            <AwsTranslatableText text={q.prompt} />
                           </p>
 
                           {q.type === 'matching' && q.matchingPrompts ? (
@@ -1275,11 +1386,8 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                               {q.matchingPrompts.map((mp) => {
                                 const expected = q.correctMapping?.[mp.id];
                                 const chosen = userAns?.mapping?.[mp.id];
-                                const optTransText = expected
-                                  ? freeTrans.translatedOptions[expected] ||
-                                    q.options.find((o) => o.id === expected)?.text ||
-                                    ''
-                                  : '';
+                                const optText =
+                                  q.options.find((o) => o.id === expected)?.text ?? '';
                                 const ok = chosen === expected;
                                 return (
                                   <div
@@ -1291,13 +1399,22 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                     }`}
                                   >
                                     <div className="font-semibold text-slate-800">
-                                      {mp.id}. {freeTrans.translatedMatchingPrompts?.[mp.id] || mp.text}
+                                      <span translate="no" className="notranslate mr-1">
+                                        {mp.id}.
+                                      </span>
+                                      <AwsTranslatableText text={mp.text} />
                                     </div>
                                     <div className="mt-1">
-                                      Bạn chọn: <strong>{chosen || '—'}</strong> · Đáp án đúng:{' '}
-                                      <strong className="text-emerald-700">
-                                        {expected} ({optTransText})
-                                      </strong>
+                                      <span translate="no" className="notranslate">
+                                        Bạn chọn: <strong>{chosen || '—'}</strong> · Đáp án đúng:{' '}
+                                        <strong className="text-emerald-700">{expected}</strong> (
+                                      </span>
+                                      <span className="text-emerald-700 font-semibold">
+                                        <AwsTranslatableText text={optText} />
+                                      </span>
+                                      <span translate="no" className="notranslate">
+                                        )
+                                      </span>
                                     </div>
                                   </div>
                                 );
@@ -1323,16 +1440,24 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                     }`}
                                   >
                                     <span>
-                                      <strong className="mr-1.5">{opt.id}.</strong>
-                                      {freeTrans.translatedOptions[opt.id] || opt.text}
+                                      <strong translate="no" className="notranslate mr-1.5">
+                                        {opt.id}.
+                                      </strong>
+                                      <AwsTranslatableText text={opt.text} />
                                     </span>
                                     {isRightOpt && (
-                                      <span className="text-[11px] font-bold text-emerald-700 shrink-0">
+                                      <span
+                                        translate="no"
+                                        className="notranslate text-[11px] font-bold text-emerald-700 shrink-0"
+                                      >
                                         ✓ Đáp án đúng
                                       </span>
                                     )}
                                     {!isRightOpt && isUserOpt && (
-                                      <span className="text-[11px] font-bold text-rose-700 shrink-0">
+                                      <span
+                                        translate="no"
+                                        className="notranslate text-[11px] font-bold text-rose-700 shrink-0"
+                                      >
                                         ✗ Bạn chọn
                                       </span>
                                     )}
@@ -1342,85 +1467,211 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                             </div>
                           )}
 
-                          {(freeTrans.translatedExplanation || q.explanation) && (
-                            <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                              <strong className="text-[#9A3412]">Giải thích: </strong>
-                              {freeTrans.translatedExplanation || q.explanation}
-                            </div>
-                          )}
+                          {q.explanation &&
+                            (isLikelyVietnamese(q.explanation) ? (
+                              <div
+                                translate="no"
+                                className="notranslate bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                              >
+                                <strong className="text-[#9A3412]">Giải thích: </strong>
+                                <span>{q.explanation}</span>
+                              </div>
+                            ) : (
+                              <div
+                                lang="en"
+                                translate="yes"
+                                className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                              >
+                                <strong
+                                  translate="no"
+                                  className="notranslate text-[#9A3412] mr-1"
+                                >
+                                  Giải thích:
+                                </strong>
+                                <AwsTranslatableText text={q.explanation} />
+                              </div>
+                            ))}
+                        </div>
 
-                          <div className="no-print flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 text-[11px] text-slate-500">
-                            <span>Cần giải thích sâu tại sao loại từng đáp án sai A/B/C/D?</span>
+                        <div
+                          translate="no"
+                          className="notranslate no-print flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 text-[11px] text-slate-500"
+                        >
+                          <span>Cần giải thích sâu tại sao loại từng đáp án sai A/B/C/D?</span>
+                          <button
+                            type="button"
+                            disabled={isTranslating}
+                            onClick={() => handleTranslateQuestion(q)}
+                            className="inline-flex items-center gap-1 font-bold text-[#0B57D0] hover:underline cursor-pointer disabled:opacity-50"
+                          >
+                            <GeminiSparkleIcon className="w-3 h-3" />
+                            <span>Phân tích sâu bằng Gemini</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : freeTrans ? (
+                      <div translate="no" className="notranslate space-y-3.5">
+                        {freeTrans.translatedCaseStudy && (
+                          <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
+                            <strong>Tình huống (Case Study):</strong>{' '}
+                            {freeTrans.translatedCaseStudy}
+                          </div>
+                        )}
+
+                        <p className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
+                          {freeTrans.translatedPrompt}
+                        </p>
+
+                        {q.type === 'matching' && q.matchingPrompts ? (
+                          <div className="grid grid-cols-1 gap-2 text-xs">
+                            {q.matchingPrompts.map((mp) => {
+                              const expected = q.correctMapping?.[mp.id];
+                              const chosen = userAns?.mapping?.[mp.id];
+                              const optTransText = expected
+                                ? freeTrans.translatedOptions[expected] ||
+                                  q.options.find((o) => o.id === expected)?.text ||
+                                  ''
+                                : '';
+                              const ok = chosen === expected;
+                              return (
+                                <div
+                                  key={mp.id}
+                                  className={`p-2.5 rounded border ${
+                                    ok
+                                      ? 'bg-emerald-50/50 border-emerald-200'
+                                      : 'bg-rose-50/50 border-rose-200'
+                                  }`}
+                                >
+                                  <div className="font-semibold text-slate-800">
+                                    {mp.id}. {freeTrans.translatedMatchingPrompts?.[mp.id] || mp.text}
+                                  </div>
+                                  <div className="mt-1">
+                                    Bạn chọn: <strong>{chosen || '—'}</strong> · Đáp án đúng:{' '}
+                                    <strong className="text-emerald-700">
+                                      {expected} ({optTransText})
+                                    </strong>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 text-xs sm:text-sm">
+                            {q.options.map((opt) => {
+                              const isRightOpt = q.correctAnswer?.includes(opt.id);
+                              const isUserOpt =
+                                q.type === 'ordering'
+                                  ? false
+                                  : userAns?.selected?.includes(opt.id);
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className={`px-3 py-2 rounded border flex items-center justify-between gap-2 ${
+                                    isRightOpt
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-medium'
+                                      : isUserOpt
+                                        ? 'bg-rose-50 border-rose-300 text-rose-950'
+                                        : 'bg-white border-slate-200 text-slate-700'
+                                  }`}
+                                >
+                                  <span>
+                                    <strong className="mr-1.5">{opt.id}.</strong>
+                                    {freeTrans.translatedOptions[opt.id] || opt.text}
+                                  </span>
+                                  {isRightOpt && (
+                                    <span className="text-[11px] font-bold text-emerald-700 shrink-0">
+                                      ✓ Đáp án đúng
+                                    </span>
+                                  )}
+                                  {!isRightOpt && isUserOpt && (
+                                    <span className="text-[11px] font-bold text-rose-700 shrink-0">
+                                      ✗ Bạn chọn
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {(freeTrans.translatedExplanation || q.explanation) && (
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                            <strong className="text-[#9A3412]">Giải thích: </strong>
+                            {freeTrans.translatedExplanation || q.explanation}
+                          </div>
+                        )}
+
+                        <div className="no-print flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 text-[11px] text-slate-500">
+                          <span>Cần giải thích sâu tại sao loại từng đáp án sai A/B/C/D?</span>
+                          <button
+                            type="button"
+                            disabled={isTranslating}
+                            onClick={() => handleTranslateQuestion(q)}
+                            className="inline-flex items-center gap-1 font-bold text-[#0B57D0] hover:underline cursor-pointer disabled:opacity-50"
+                          >
+                            <GeminiSparkleIcon className="w-3 h-3" />
+                            <span>Phân tích sâu bằng Gemini</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : isFreeTranslating ? (
+                      <div translate="no" className="notranslate space-y-3">
+                        <div className="rounded-lg border border-[#D2E3FC] bg-[#E8F0FE]/60 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#0B57D0]">
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                          <span>
+                            Đang tự động dịch câu {q.number} sang {nativeLangMeta.name} (0 AI)...
+                          </span>
+                        </div>
+                        {q.explanation && (
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                            <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
+                            {q.explanation}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div translate="no" className="notranslate space-y-3">
+                        {q.explanation && (
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                            <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
+                            {q.explanation}
+                          </div>
+                        )}
+
+                        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2.5">
+                          <p className="text-xs text-slate-600">
+                            Dịch câu hỏi + đáp án sang <strong>{nativeLangMeta.name}</strong> miễn
+                            phí (không cần Gemini Key), hoặc dùng Gemini khi cần phân tích loại trừ
+                            sâu từng phương án.
+                          </p>
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isFreeTranslating}
+                              onClick={() => handleManualFreeTranslate(q)}
+                              className="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer transition"
+                            >
+                              <Languages className="w-3.5 h-3.5" />
+                              <span>Dịch nhanh (0 AI)</span>
+                            </button>
                             <button
                               type="button"
                               disabled={isTranslating}
                               onClick={() => handleTranslateQuestion(q)}
-                              className="inline-flex items-center gap-1 font-bold text-[#0B57D0] hover:underline cursor-pointer disabled:opacity-50"
+                              className="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-bold cursor-pointer transition"
                             >
-                              <GeminiSparkleIcon className="w-3 h-3" />
-                              <span>Phân tích sâu bằng Gemini</span>
+                              <GeminiSparkleIcon className="w-3.5 h-3.5" />
+                              <span>
+                                {aiSettings.apiKey.trim()
+                                  ? 'Phân tích sâu (Gemini)'
+                                  : 'Phân tích sâu (Cần Gemini Key)'}
+                              </span>
                             </button>
                           </div>
                         </div>
-                      ) : isFreeTranslating ? (
-                        <div className="space-y-3">
-                          <div className="rounded-lg border border-[#D2E3FC] bg-[#E8F0FE]/60 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-[#0B57D0]">
-                            <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                            <span>
-                              Đang tự động dịch câu {q.number} sang {nativeLangMeta.name} (0 AI)...
-                            </span>
-                          </div>
-                          {q.explanation && (
-                            <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                              <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
-                              {q.explanation}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          {q.explanation && (
-                            <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                              <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
-                              {q.explanation}
-                            </div>
-                          )}
-
-                          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2.5">
-                            <p className="text-xs text-slate-600">
-                              Dịch câu hỏi + đáp án sang <strong>{nativeLangMeta.name}</strong> miễn
-                              phí (không cần Gemini Key), hoặc dùng Gemini khi cần phân tích loại trừ
-                              sâu từng phương án.
-                            </p>
-                            <div className="flex flex-wrap items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                disabled={isFreeTranslating}
-                                onClick={() => handleManualFreeTranslate(q)}
-                                className="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer transition"
-                              >
-                                <Languages className="w-3.5 h-3.5" />
-                                <span>Dịch nhanh (0 AI)</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isTranslating}
-                                onClick={() => handleTranslateQuestion(q)}
-                                className="no-print inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-bold cursor-pointer transition"
-                              >
-                                <GeminiSparkleIcon className="w-3.5 h-3.5" />
-                                <span>
-                                  {aiSettings.apiKey.trim()
-                                    ? 'Phân tích sâu (Gemini)'
-                                    : 'Phân tích sâu (Cần Gemini Key)'}
-                                </span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </article>
             );

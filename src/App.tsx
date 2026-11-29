@@ -246,25 +246,27 @@ export const App: React.FC = () => {
   return (
     <>
       {view.name === 'dashboard' && (
-        <Dashboard
-          exams={allExams}
-          attempts={attempts}
-          activeSessions={activeSessions}
-          bookmarks={bookmarks}
-          statusBanner={statusBanner}
-          onDismissBanner={() => setStatusBanner(null)}
-          onImportSessionFile={handleImportSessionFile}
-          onSelectExam={(exam, preset) =>
-            setView({ name: 'lobby', examId: exam.id, preset })
-          }
-          onResumeSession={(exam) => setView({ name: 'running', examId: exam.id })}
-          onDiscardSession={handleDiscardSession}
-          onOpenImportModal={(tab = 'pdf') => setImportModalTab(tab)}
-          onDeleteCustomExam={handleDeleteCustomExam}
-          onViewAttemptReport={(att) => setView({ name: 'report', attemptId: att.id })}
-          onDeleteAttempt={handleDeleteAttempt}
-          onToggleBookmark={handleToggleBookmark}
-        />
+        <div translate="no" className="notranslate">
+          <Dashboard
+            exams={allExams}
+            attempts={attempts}
+            activeSessions={activeSessions}
+            bookmarks={bookmarks}
+            statusBanner={statusBanner}
+            onDismissBanner={() => setStatusBanner(null)}
+            onImportSessionFile={handleImportSessionFile}
+            onSelectExam={(exam, preset) =>
+              setView({ name: 'lobby', examId: exam.id, preset })
+            }
+            onResumeSession={(exam) => setView({ name: 'running', examId: exam.id })}
+            onDiscardSession={handleDiscardSession}
+            onOpenImportModal={(tab = 'pdf') => setImportModalTab(tab)}
+            onDeleteCustomExam={handleDeleteCustomExam}
+            onViewAttemptReport={(att) => setView({ name: 'report', attemptId: att.id })}
+            onDeleteAttempt={handleDeleteAttempt}
+            onToggleBookmark={handleToggleBookmark}
+          />
+        </div>
       )}
 
       {view.name === 'lobby' &&
@@ -275,13 +277,15 @@ export const App: React.FC = () => {
             return null;
           }
           return (
-            <ExamLobby
-              exam={exam}
-              defaultCandidateName={candidateName}
-              initialPreset={view.preset}
-              onBack={() => setView({ name: 'dashboard' })}
-              onStartExam={(config) => handleStartNewExam(exam, config)}
-            />
+            <div translate="no" className="notranslate">
+              <ExamLobby
+                exam={exam}
+                defaultCandidateName={candidateName}
+                initialPreset={view.preset}
+                onBack={() => setView({ name: 'dashboard' })}
+                onStartExam={(config) => handleStartNewExam(exam, config)}
+              />
+            </div>
           );
         })()}
 
@@ -294,17 +298,19 @@ export const App: React.FC = () => {
             return null;
           }
           return (
-            <ExamRunner
-              exam={exam}
-              session={session}
-              isBookmarked={isBookmarked}
-              onToggleBookmark={handleToggleBookmark}
-              onUpdateSession={handleUpdateSession}
-              onSubmitSession={handleSubmitSession}
-              onSaveAndExit={handleSaveAndExit}
-              onSyncAiContext={setAiContext}
-              onOpenAiTutor={() => setAiSidebarOpen(true)}
-            />
+            <div translate="no" className="notranslate">
+              <ExamRunner
+                exam={exam}
+                session={session}
+                isBookmarked={isBookmarked}
+                onToggleBookmark={handleToggleBookmark}
+                onUpdateSession={handleUpdateSession}
+                onSubmitSession={handleSubmitSession}
+                onSaveAndExit={handleSaveAndExit}
+                onSyncAiContext={setAiContext}
+                onOpenAiTutor={() => setAiSidebarOpen(true)}
+              />
+            </div>
           );
         })()}
 
@@ -378,23 +384,27 @@ export const App: React.FC = () => {
         })()}
 
       {importModalTab && (
-        <ImportExamModal
-          initialTab={importModalTab}
-          onClose={() => setImportModalTab(null)}
-          onImportExams={handleImportExams}
-        />
+        <div translate="no" className="notranslate">
+          <ImportExamModal
+            initialTab={importModalTab}
+            onClose={() => setImportModalTab(null)}
+            onImportExams={handleImportExams}
+          />
+        </div>
       )}
 
-      <AiTutorSidebar
-        isOpen={aiSidebarOpen}
-        onToggleOpen={setAiSidebarOpen}
-        questionContext={view.name === 'dashboard' || view.name === 'lobby' ? null : aiContext}
-        autoPrompt={aiAutoPrompt}
-        onConsumeAutoPrompt={() => setAiAutoPrompt(null)}
-        settingsOpenSignal={geminiSettingsSignal}
-        externalSettings={aiSettings}
-        onSettingsChange={setAiSettings}
-      />
+      <div translate="no" className="notranslate">
+        <AiTutorSidebar
+          isOpen={aiSidebarOpen}
+          onToggleOpen={setAiSidebarOpen}
+          questionContext={view.name === 'dashboard' || view.name === 'lobby' ? null : aiContext}
+          autoPrompt={aiAutoPrompt}
+          onConsumeAutoPrompt={() => setAiAutoPrompt(null)}
+          settingsOpenSignal={geminiSettingsSignal}
+          externalSettings={aiSettings}
+          onSettingsChange={setAiSettings}
+        />
+      </div>
     </>
   );
 };

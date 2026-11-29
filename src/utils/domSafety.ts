@@ -44,22 +44,26 @@ export function installDomSafetyPatch(targetProto?: object): void {
     }
 
     // Node was reparented externally (e.g. wrapped inside <font> by browser translator)
-    if (child.parentNode) {
-      let wrapper: DomLikeNode | null = child.parentNode;
-      originalRemoveChild.call(wrapper, child);
+    try {
+      if (child.parentNode) {
+        let wrapper: DomLikeNode | null = child.parentNode;
+        originalRemoveChild.call(wrapper, child);
 
-      // Clean up empty <font> translator wrappers up toward `this`
-      while (
-        wrapper &&
-        wrapper !== this &&
-        wrapper.parentNode &&
-        wrapper.nodeName?.toUpperCase() === 'FONT' &&
-        !wrapper.firstChild
-      ) {
-        const nextParent: DomLikeNode | null = wrapper.parentNode;
-        originalRemoveChild.call(nextParent, wrapper);
-        wrapper = nextParent;
+        // Clean up empty <font> translator wrappers up toward `this`
+        while (
+          wrapper &&
+          wrapper !== this &&
+          wrapper.parentNode &&
+          wrapper.nodeName?.toUpperCase() === 'FONT' &&
+          !wrapper.firstChild
+        ) {
+          const nextParent: DomLikeNode | null = wrapper.parentNode;
+          originalRemoveChild.call(nextParent, wrapper);
+          wrapper = nextParent;
+        }
       }
+    } catch {
+      // Ignore third-party DOM mutation mismatches to prevent crashing React
     }
 
     return child;
@@ -75,12 +79,16 @@ export function installDomSafetyPatch(targetProto?: object): void {
     }
 
     // If referenceNode was wrapped inside a <font> child of `this`, insert before that wrapper
-    let ancestor: DomLikeNode | null = referenceNode.parentNode;
-    while (ancestor && ancestor !== this) {
-      if (ancestor.parentNode === this) {
-        return originalInsertBefore.call(this, newNode, ancestor) as T;
+    try {
+      let ancestor: DomLikeNode | null = referenceNode.parentNode;
+      while (ancestor && ancestor !== this) {
+        if (ancestor.parentNode === this) {
+          return originalInsertBefore.call(this, newNode, ancestor) as T;
+        }
+        ancestor = ancestor.parentNode;
       }
-      ancestor = ancestor.parentNode;
+    } catch {
+      // Ignore third-party DOM mutation mismatches to prevent crashing React
     }
 
     return newNode;

@@ -45,6 +45,7 @@ import {
   isLikelyVietnamese,
   protectAwsTerms,
   restoreAwsTerms,
+  segmentAwsTerms,
   splitIntoChunks,
   translateQuestionFree,
 } from '../src/utils/translator';
@@ -605,7 +606,18 @@ async function verifyZeroAiTranslator() {
   check.equal(freeViRes.translatedExplanation, builtinViQ.explanation);
   check.equal(viCallCount, callCount - 1, 'Skipped unnecessary MT call on Vietnamese explanation');
 
-  console.log('✔ General-purpose Zero-AI bilingual translator verified');
+  // 5. segmentAwsTerms splits surrounding prose cleanly while marking AWS terms for notranslate spans
+  const sampleText = 'Use Amazon S3 and AWS KMS in a VPC.';
+  const segs = segmentAwsTerms(sampleText);
+  check.equal(
+    segs.map((s) => s.text).join(''),
+    sampleText,
+    'segmentAwsTerms preserves exact original string',
+  );
+  const protectedTerms = segs.filter((s) => s.isAwsTerm).map((s) => s.text);
+  check.deepEqual(protectedTerms, ['Amazon S3', 'AWS KMS', 'VPC']);
+
+  console.log('✔ General-purpose Zero-AI bilingual translator & AWS segmenter verified');
 }
 
 function verifyDomSafetyPatch() {
@@ -660,26 +672,28 @@ function verifyDomSafetyPatch() {
 
   installDomSafetyPatch(FakeNode.prototype);
 
-  // Simulate Chrome Google Translate wrapping a React Text node inside <font>
+  // Simulate Chrome Google Translate wrapping a React Text node inside 2-level <font><font>#text</font></font>
   const parent = new FakeNode('DIV');
-  const fontWrapper = new FakeNode('FONT');
+  const outerFont = new FakeNode('FONT');
+  const innerFont = new FakeNode('FONT');
   const reactText = new FakeNode('#text');
-  parent.insertBefore(fontWrapper, null);
-  fontWrapper.insertBefore(reactText, null);
+  parent.insertBefore(outerFont, null);
+  outerFont.insertBefore(innerFont, null);
+  innerFont.insertBefore(reactText, null);
 
-  // Calling parent.insertBefore(newNode, reactText) where reactText is inside <font> must not throw
+  // Calling parent.insertBefore(newNode, reactText) where reactText is inside nested <font><font> must not throw
   const sibling = new FakeNode('SPAN');
   parent.insertBefore(sibling, reactText);
-  check.equal(parent.children[0], sibling, 'insertBefore placed sibling before <font> wrapper');
-  check.equal(parent.children[1], fontWrapper);
+  check.equal(parent.children[0], sibling, 'insertBefore placed sibling before outer <font> wrapper');
+  check.equal(parent.children[1], outerFont);
 
   // Calling parent.removeChild(reactText) after external reparenting must not throw NotFoundError
   parent.removeChild(reactText);
   check.equal(reactText.parentNode, null, 'Moved child detached cleanly');
   check.equal(
-    parent.children.includes(fontWrapper),
+    parent.children.includes(outerFont),
     false,
-    'Empty <font> translator wrapper cleaned up',
+    'Empty nested <font><font> translator wrappers cleaned up',
   );
 
   // Normal removeChild still works

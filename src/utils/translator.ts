@@ -67,6 +67,37 @@ export function protectAwsTerms(text: string): { masked: string; tokens: string[
   return { masked, tokens };
 }
 
+export interface TextSegment {
+  text: string;
+  isAwsTerm: boolean;
+}
+
+/**
+ * Splits text into plain-prose segments and protected AWS service/acronym segments
+ * so Chrome Translate can translate surrounding prose while keeping AWS terms verbatim.
+ */
+export function segmentAwsTerms(text: string): TextSegment[] {
+  if (!text) return [];
+  const { masked, tokens } = protectAwsTerms(text);
+  const parts = masked.split(/(__AWS\d+__)/g);
+  const segments: TextSegment[] = [];
+
+  for (const part of parts) {
+    if (!part) continue;
+    const match = /^__AWS(\d+)__$/.exec(part);
+    if (match) {
+      segments.push({
+        text: tokens[Number(match[1])] ?? part,
+        isAwsTerm: true,
+      });
+    } else {
+      segments.push({ text: part, isAwsTerm: false });
+    }
+  }
+
+  return segments;
+}
+
 /**
  * Restores masked AWS service names after machine translation (tolerable to
  * minor case or whitespace shifts introduced by MT engines).
