@@ -48,6 +48,7 @@ import {
   splitIntoChunks,
   translateQuestionFree,
 } from '../src/utils/translator';
+import { DomLikeNode, installDomSafetyPatch } from '../src/utils/domSafety';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -607,6 +608,87 @@ async function verifyZeroAiTranslator() {
   console.log('✔ General-purpose Zero-AI bilingual translator verified');
 }
 
+function verifyDomSafetyPatch() {
+  class FakeNode implements DomLikeNode {
+    parentNode: FakeNode | null = null;
+    nodeName: string;
+    children: FakeNode[] = [];
+
+    constructor(nodeName: string) {
+      this.nodeName = nodeName;
+    }
+
+    get firstChild(): FakeNode | null {
+      return this.children[0] ?? null;
+    }
+
+    removeChild(child: DomLikeNode): DomLikeNode {
+      const idx = this.children.indexOf(child as FakeNode);
+      if (idx === -1) {
+        const err = new Error(
+          "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.",
+        );
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      this.children.splice(idx, 1);
+      (child as FakeNode).parentNode = null;
+      return child;
+    }
+
+    insertBefore(newNode: DomLikeNode, referenceNode: DomLikeNode | null): DomLikeNode {
+      const n = newNode as FakeNode;
+      if (n.parentNode) n.parentNode.removeChild(n);
+      if (!referenceNode) {
+        this.children.push(n);
+        n.parentNode = this;
+        return newNode;
+      }
+      const idx = this.children.indexOf(referenceNode as FakeNode);
+      if (idx === -1) {
+        const err = new Error(
+          "Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.",
+        );
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      this.children.splice(idx, 0, n);
+      n.parentNode = this;
+      return newNode;
+    }
+  }
+
+  installDomSafetyPatch(FakeNode.prototype);
+
+  // Simulate Chrome Google Translate wrapping a React Text node inside <font>
+  const parent = new FakeNode('DIV');
+  const fontWrapper = new FakeNode('FONT');
+  const reactText = new FakeNode('#text');
+  parent.insertBefore(fontWrapper, null);
+  fontWrapper.insertBefore(reactText, null);
+
+  // Calling parent.insertBefore(newNode, reactText) where reactText is inside <font> must not throw
+  const sibling = new FakeNode('SPAN');
+  parent.insertBefore(sibling, reactText);
+  check.equal(parent.children[0], sibling, 'insertBefore placed sibling before <font> wrapper');
+  check.equal(parent.children[1], fontWrapper);
+
+  // Calling parent.removeChild(reactText) after external reparenting must not throw NotFoundError
+  parent.removeChild(reactText);
+  check.equal(reactText.parentNode, null, 'Moved child detached cleanly');
+  check.equal(
+    parent.children.includes(fontWrapper),
+    false,
+    'Empty <font> translator wrapper cleaned up',
+  );
+
+  // Normal removeChild still works
+  parent.removeChild(sibling);
+  check.equal(parent.children.length, 0);
+
+  console.log('✔ DOM safety patch for external translator removeChild/insertBefore verified');
+}
+
 async function main() {
   verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
   verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
@@ -621,6 +703,7 @@ async function main() {
   verifyExamBuilderAndShuffle();
   verifyAiPromptSecurity();
   await verifyZeroAiTranslator();
+  verifyDomSafetyPatch();
   console.log('\nALL VERIFICATION CHECKS PASSED!');
 }
 

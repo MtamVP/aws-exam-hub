@@ -753,10 +753,9 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
               <div className="bg-amber-50 border border-amber-200 rounded-md px-3 py-2 text-xs text-amber-900 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <span>
-                  Dịch máy miễn phí MyMemory tạm chạm giới hạn lượt hôm nay. Mẹo: bạn vẫn có thể{' '}
-                  <strong>chuột phải chọn &ldquo;Dịch sang {nativeLangMeta.name}&rdquo;</strong>{' '}
-                  ngay trên trình duyệt (khung trái Tiếng Anh đã được khóa nguyên bản không bị dịch
-                  lệch), hoặc dùng nút <strong>Phân tích sâu (Gemini)</strong> cho các câu quan
+                  Dịch máy miễn phí MyMemory tạm chạm giới hạn lượt hôm nay. Các câu đã dịch vẫn
+                  được lưu trong cache; bạn có thể thử bấm <strong>Dịch nhanh (0 AI)</strong> lại
+                  sau ít phút hoặc dùng nút <strong>Phân tích sâu (Gemini)</strong> cho các câu quan
                   trọng.
                 </span>
               </div>
@@ -1072,7 +1071,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
                   {/* RIGHT PANE: ZERO-AI AUTO TRANSLATION + OPTIONAL GEMINI DEEP BREAKDOWN */}
                   {isCardBilingual && (
-                    <div translate="yes" className="p-5 space-y-4 bg-[#FAFBFD]">
+                    <div className="p-5 space-y-4 bg-[#FAFBFD]">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
                         <div className="flex items-center gap-2">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B57D0]">
