@@ -1,16 +1,29 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { BUILTIN_EXAMS } from './data/exams';
-import { Exam, ExamAttempt, ExamMode, ExamSession } from './types/exam';
+import {
+  BookmarkEntry,
+  Exam,
+  ExamAttempt,
+  ExamLaunchConfig,
+  ExamSession,
+} from './types/exam';
+import {
+  buildOptionOrderMap,
+  buildQuestionOrder,
+  computeTimeAllowedSeconds,
+} from './utils/examBuilder';
 import { calculateExamResult } from './utils/scoring';
 import {
   clearActiveSession,
   loadActiveSessions,
   loadAttempts,
+  loadBookmarks,
   loadCandidateName,
   loadCustomExams,
   parseSessionImportJson,
   saveActiveSession,
   saveAttempts,
+  saveBookmarks,
   saveCandidateName,
   saveCustomExams,
 } from './utils/storage';
@@ -22,7 +35,7 @@ import { ImportExamModal } from './components/ImportExamModal';
 
 type ViewState =
   | { name: 'dashboard' }
-  | { name: 'lobby'; examId: string }
+  | { name: 'lobby'; examId: string; preset?: Partial<ExamLaunchConfig> }
   | { name: 'running'; examId: string }
   | { name: 'report'; attemptId: string };
 
@@ -32,6 +45,7 @@ export const App: React.FC = () => {
   const [activeSessions, setActiveSessions] = useState<Record<string, ExamSession>>(() =>
     loadActiveSessions(),
   );
+  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>(() => loadBookmarks());
   const [candidateName, setCandidateName] = useState<string>(
     () => loadCandidateName() || 'AWS Candidate',
   );
@@ -49,34 +63,79 @@ export const App: React.FC = () => {
     [allExams],
   );
 
-  const handleStartNewExam = (
-    exam: Exam,
-    name: string,
-    mode: ExamMode,
-    questionSubset?: number[],
-  ) => {
-    const cleanName = name.trim() || 'AWS Candidate';
+  const isBookmarked = useCallback(
+    (examId: string, questionNumber: number) =>
+      bookmarks.some((b) => b.examId === examId && b.questionNumber === questionNumber),
+    [bookmarks],
+  );
+
+  const handleToggleBookmark = useCallback(
+    (examId: string, questionNumber: number) => {
+      setBookmarks((prev) => {
+        const exists = prev.some(
+          (b) => b.examId === examId && b.questionNumber === questionNumber,
+        );
+        const next = exists
+          ? prev.filter(
+              (b) => !(b.examId === examId && b.questionNumber === questionNumber),
+            )
+          : [
+              { examId, questionNumber, savedAt: new Date().toISOString() },
+              ...prev,
+            ];
+        saveBookmarks(next);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleStartNewExam = useCallback((exam: Exam, config: ExamLaunchConfig) => {
+    const cleanName = config.candidateName.trim() || 'AWS Candidate';
     setCandidateName(cleanName);
     saveCandidateName(cleanName);
+
+    const questionOrder = buildQuestionOrder(exam, config);
+    const optionOrderMap = buildOptionOrderMap(
+      exam,
+      questionOrder,
+      config.shuffleOptions,
+    );
+    const { timeAllowedSeconds, untimed } = computeTimeAllowedSeconds(
+      exam,
+      questionOrder.length,
+      config.timePreset,
+    );
 
     const newSession: ExamSession = {
       examId: exam.id,
       candidateName: cleanName,
-      mode,
+      mode: config.mode,
       startedAt: new Date().toISOString(),
-      remainingSeconds: exam.timeAllowedMinutes * 60,
+      remainingSeconds: timeAllowedSeconds,
       currentQuestionIndex: 0,
       answers: {},
       flagged: [],
       strikethroughs: {},
       scratchpad: '',
-      questionFilterSubset: questionSubset,
+      questionFilterSubset: questionOrder,
+      questionOrder,
+      optionOrderMap,
+      untimed,
+      elapsedSeconds: 0,
+      timeAllowedSeconds,
+      configSummary: {
+        shuffleQuestions: config.shuffleQuestions,
+        shuffleOptions: config.shuffleOptions,
+        timePreset: config.timePreset,
+        domainFilterCount: config.selectedDomains.length,
+      },
     };
 
     saveActiveSession(newSession);
     setActiveSessions((prev) => ({ ...prev, [exam.id]: newSession }));
     setView({ name: 'running', examId: exam.id });
-  };
+  }, []);
 
   const handleUpdateSession = useCallback((updated: ExamSession) => {
     saveActiveSession(updated);
@@ -125,6 +184,10 @@ export const App: React.FC = () => {
       const updated = [...newExams, ...customExams];
       setCustomExams(updated);
       saveCustomExams(updated);
+      setStatusBanner({
+        type: 'success',
+        text: `Đã thêm ${newExams.length} đề thi mới vào Dashboard!`,
+      });
     },
     [customExams],
   );
@@ -179,16 +242,20 @@ export const App: React.FC = () => {
           exams={allExams}
           attempts={attempts}
           activeSessions={activeSessions}
+          bookmarks={bookmarks}
           statusBanner={statusBanner}
           onDismissBanner={() => setStatusBanner(null)}
           onImportSessionFile={handleImportSessionFile}
-          onSelectExam={(exam) => setView({ name: 'lobby', examId: exam.id })}
+          onSelectExam={(exam, preset) =>
+            setView({ name: 'lobby', examId: exam.id, preset })
+          }
           onResumeSession={(exam) => setView({ name: 'running', examId: exam.id })}
           onDiscardSession={handleDiscardSession}
           onOpenImportModal={(tab = 'pdf') => setImportModalTab(tab)}
           onDeleteCustomExam={handleDeleteCustomExam}
           onViewAttemptReport={(att) => setView({ name: 'report', attemptId: att.id })}
           onDeleteAttempt={handleDeleteAttempt}
+          onToggleBookmark={handleToggleBookmark}
         />
       )}
 
@@ -203,8 +270,9 @@ export const App: React.FC = () => {
             <ExamLobby
               exam={exam}
               defaultCandidateName={candidateName}
+              initialPreset={view.preset}
               onBack={() => setView({ name: 'dashboard' })}
-              onStartExam={(name, mode) => handleStartNewExam(exam, name, mode)}
+              onStartExam={(config) => handleStartNewExam(exam, config)}
             />
           );
         })()}
@@ -221,6 +289,8 @@ export const App: React.FC = () => {
             <ExamRunner
               exam={exam}
               session={session}
+              isBookmarked={isBookmarked}
+              onToggleBookmark={handleToggleBookmark}
               onUpdateSession={handleUpdateSession}
               onSubmitSession={handleSubmitSession}
               onSaveAndExit={handleSaveAndExit}
@@ -240,10 +310,36 @@ export const App: React.FC = () => {
             <ScoreReport
               exam={exam}
               attempt={attempt}
+              isBookmarked={isBookmarked}
+              onToggleBookmark={handleToggleBookmark}
               onBackToDashboard={() => setView({ name: 'dashboard' })}
-              onRetakeFull={() => handleStartNewExam(exam, attempt.candidateName, attempt.mode)}
+              onRetakeFull={() =>
+                handleStartNewExam(exam, {
+                  candidateName: attempt.candidateName,
+                  mode: attempt.mode,
+                  shuffleQuestions: attempt.configSummary?.shuffleQuestions ?? false,
+                  shuffleOptions: attempt.configSummary?.shuffleOptions ?? false,
+                  selectedDomains: [],
+                  questionLimit: 'all',
+                  timePreset:
+                    attempt.configSummary?.timePreset === 'esl30' ||
+                    attempt.configSummary?.timePreset === 'fast' ||
+                    attempt.configSummary?.timePreset === 'untimed'
+                      ? attempt.configSummary.timePreset
+                      : 'standard',
+                })
+              }
               onPracticeIncorrect={(missedNums) =>
-                handleStartNewExam(exam, attempt.candidateName, 'practice', missedNums)
+                handleStartNewExam(exam, {
+                  candidateName: attempt.candidateName,
+                  mode: 'practice',
+                  shuffleQuestions: true,
+                  shuffleOptions: true,
+                  selectedDomains: [],
+                  questionLimit: 'all',
+                  timePreset: 'untimed',
+                  customQuestionSubset: missedNums,
+                })
               }
             />
           );

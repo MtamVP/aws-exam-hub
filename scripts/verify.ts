@@ -30,6 +30,11 @@ import {
   buildSessionExportJson,
   parseSessionImportJson,
 } from '../src/utils/storage';
+import {
+  buildOptionOrderMap,
+  buildQuestionOrder,
+  computeTimeAllowedSeconds,
+} from '../src/utils/examBuilder';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -306,6 +311,74 @@ function verifyPortableSessionRoundtrip() {
   console.log('✔ Portable session export/import verified (builtin, custom exam embedded, invalid rejected)');
 }
 
+function verifyExamBuilderAndShuffle() {
+  // 1. 20 random shuffles of AIF-C01 must keep Case Study Q26-28 contiguous [26, 27, 28]
+  for (let i = 0; i < 20; i++) {
+    const order = buildQuestionOrder(AIF_C01_EXAM, {
+      selectedDomains: [],
+      shuffleQuestions: true,
+      questionLimit: 'all',
+    });
+    check.equal(order.length, 65, 'Shuffled AIF-C01 must retain all 65 questions');
+    const idx26 = order.indexOf(26);
+    check.ok(idx26 >= 0, 'Q26 present');
+    check.equal(order[idx26 + 1], 27, 'Q27 must immediately follow Q26');
+    check.equal(order[idx26 + 2], 28, 'Q28 must immediately follow Q27');
+  }
+
+  // 2. Domain filter & question limit
+  const d1Order = buildQuestionOrder(CLF_C02_EXAM, {
+    selectedDomains: ['D1'],
+    shuffleQuestions: true,
+    questionLimit: 10,
+  });
+  check.equal(d1Order.length, 10);
+  for (const num of d1Order) {
+    const q = CLF_C02_EXAM.questions.find((x) => x.number === num)!;
+    check.ok(q.domain.startsWith('D1:'), `Expected D1 question, got ${q.domain}`);
+  }
+
+  // 3. Option shuffling only affects single & multiple, preserving exact option IDs
+  const optMap = buildOptionOrderMap(AIF_C01_EXAM, [1, 5, 13, 19], true);
+  check.equal(optMap[1]?.length, 4);
+  check.deepEqual([...(optMap[1] ?? [])].sort(), ['A', 'B', 'C', 'D']);
+  check.equal(optMap[5]?.length, 5);
+  check.deepEqual([...(optMap[5] ?? [])].sort(), ['A', 'B', 'C', 'D', 'E']);
+  check.equal(optMap[13], undefined, 'Ordering question options must not be shuffled');
+  check.equal(optMap[19], undefined, 'Matching question options must not be shuffled');
+
+  // 4. Time presets (standard, esl30, fast, untimed)
+  check.deepEqual(computeTimeAllowedSeconds(CLF_C02_EXAM, 65, 'standard'), {
+    timeAllowedSeconds: 90 * 60,
+    untimed: false,
+  });
+  check.deepEqual(computeTimeAllowedSeconds(CLF_C02_EXAM, 65, 'esl30'), {
+    timeAllowedSeconds: 120 * 60,
+    untimed: false,
+  });
+  check.deepEqual(computeTimeAllowedSeconds(CLF_C02_EXAM, 65, 'fast'), {
+    timeAllowedSeconds: 68 * 60,
+    untimed: false,
+  });
+  check.deepEqual(computeTimeAllowedSeconds(CLF_C02_EXAM, 20, 'untimed'), {
+    timeAllowedSeconds: 0,
+    untimed: true,
+  });
+
+  // 5. Untimed + shuffled subset scoring
+  const subsetSession = makeSession(CLF_C02_EXAM, { 1: { selected: ['B'] }, 2: { selected: ['C'] } });
+  subsetSession.questionOrder = [2, 1];
+  subsetSession.untimed = true;
+  subsetSession.elapsedSeconds = 123;
+  const subsetRes = calculateExamResult(CLF_C02_EXAM, subsetSession);
+  check.equal(subsetRes.totalQuestions, 2);
+  check.equal(subsetRes.scoredCorrect, 2);
+  check.equal(subsetRes.scaledScore, 1000);
+  check.equal(subsetRes.timeUsedSeconds, 123);
+
+  console.log('✔ Smart shuffle (Case Study grouping), option shuffle, ESL +30m & untimed verified');
+}
+
 verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
 verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
 check.equal(AIF_C01_EXAM.questions[12].type, 'ordering');
@@ -316,4 +389,5 @@ check.ok(AIF_C01_EXAM.questions[25].caseStudy && AIF_C01_EXAM.questions[27].case
 verifyScoringEngine();
 verifyParsers();
 verifyPortableSessionRoundtrip();
+verifyExamBuilderAndShuffle();
 console.log('\nALL VERIFICATION CHECKS PASSED!');

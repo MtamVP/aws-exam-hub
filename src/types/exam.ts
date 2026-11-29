@@ -62,6 +62,9 @@ export interface Exam {
   questions: ExamQuestion[];
   source: 'builtin' | 'pdf' | 'json';
   createdAt: string;
+  author?: string;
+  tags?: string[];
+  difficulty?: 'Beginner' | 'Intermediate' | 'Advanced';
 }
 
 export interface UserAnswer {
@@ -70,7 +73,27 @@ export interface UserAnswer {
   mapping?: Record<string, string>;
 }
 
-export type ExamMode = 'exam' | 'practice';
+export type ExamMode = 'exam' | 'practice' | 'review' | 'sprint';
+
+export type TimePreset = 'standard' | 'esl30' | 'fast' | 'untimed';
+
+export interface ExamConfigSummary {
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  timePreset: TimePreset;
+  domainFilterCount: number;
+}
+
+export interface ExamLaunchConfig {
+  candidateName: string;
+  mode: ExamMode;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  selectedDomains: string[];
+  questionLimit: number | 'all';
+  timePreset: TimePreset;
+  customQuestionSubset?: number[];
+}
 
 export interface ExamSession {
   examId: string;
@@ -84,6 +107,12 @@ export interface ExamSession {
   strikethroughs: Record<number, string[]>;
   scratchpad: string;
   questionFilterSubset?: number[];
+  questionOrder?: number[];
+  optionOrderMap?: Record<number, string[]>;
+  untimed?: boolean;
+  elapsedSeconds?: number;
+  timeAllowedSeconds?: number;
+  configSummary?: ExamConfigSummary;
 }
 
 export interface DomainResult {
@@ -121,4 +150,12 @@ export interface ExamAttempt {
   answers: Record<number, UserAnswer>;
   flagged: number[];
   questionResults: Record<number, boolean>;
+  configSummary?: ExamConfigSummary;
+}
+
+export interface BookmarkEntry {
+  examId: string;
+  questionNumber: number;
+  savedAt: string;
+  note?: string;
 }

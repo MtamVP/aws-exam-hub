@@ -7,6 +7,7 @@ import {
   Download,
   FileJson,
   FileUp,
+  Globe,
   Loader2,
   Sparkles,
   Upload,
@@ -45,6 +46,10 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
   const [jsonText, setJsonText] = useState('');
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [jsonResult, setJsonResult] = useState<ParseResult | null>(null);
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [urlLoading, setUrlLoading] = useState(false);
+  const [communityAuthor, setCommunityAuthor] = useState('');
+  const [communityTags, setCommunityTags] = useState('');
 
   // Prompt Tab state
   const [promptConfig, setPromptConfig] = useState<PromptConfig>({
@@ -99,6 +104,43 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
   const handleJsonFileUpload = async (file: File) => {
     const text = await file.text();
     handleValidateJson(text);
+  };
+
+  const handleFetchFromUrl = async () => {
+    const trimmed = remoteUrl.trim();
+    if (!trimmed) return;
+    setUrlLoading(true);
+    setJsonError(null);
+    setJsonResult(null);
+    try {
+      const resp = await fetch(trimmed);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} khi tải từ URL.`);
+      }
+      const text = await resp.text();
+      handleValidateJson(text);
+    } catch (err) {
+      setJsonError(
+        err instanceof Error
+          ? `Không thể tải đề từ URL: ${err.message} (Lưu ý: URL cần hỗ trợ CORS như GitHub Raw / Gist Raw).`
+          : 'Không thể tải đề từ URL.',
+      );
+    } finally {
+      setUrlLoading(false);
+    }
+  };
+
+  const applyCommunityMeta = (list: Exam[]): Exam[] => {
+    const authorTrim = communityAuthor.trim();
+    const parsedTags = communityTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    return list.map((ex) => ({
+      ...ex,
+      author: authorTrim || ex.author,
+      tags: parsedTags.length > 0 ? parsedTags : ex.tags,
+    }));
   };
 
   const handleCopyPrompt = async () => {
@@ -328,6 +370,42 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Tác giả / Người chia sẻ (tùy chọn)
+                          </label>
+                          <input
+                            type="text"
+                            value={ex.author ?? ''}
+                            onChange={(e) =>
+                              updateEditableExam(idx, { author: e.target.value || undefined })
+                            }
+                            placeholder="VD: Minh Tam / AWS VN Community"
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Tags (phân cách bằng dấu phẩy)
+                          </label>
+                          <input
+                            type="text"
+                            value={(ex.tags ?? []).join(', ')}
+                            onChange={(e) =>
+                              updateEditableExam(idx, {
+                                tags: e.target.value
+                                  .split(',')
+                                  .map((t) => t.trim())
+                                  .filter(Boolean),
+                              })
+                            }
+                            placeholder="VD: 2026, Community, Tiếng Việt"
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded"
+                          />
+                        </div>
+                      </div>
+
                       {ex.questions[0] && (
                         <div className="text-xs bg-slate-50 border border-slate-200 rounded p-2.5 text-slate-700">
                           <strong>Xem thử câu 1:</strong> {ex.questions[0].prompt.slice(0, 180)}
@@ -388,8 +466,38 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
                 </div>
               </div>
 
+              {/* Remote Community URL Loader */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-2">
+                <label className="block text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-[#0073BB]" />
+                  <span>Tải nhanh từ Link URL Cộng Đồng (GitHub Raw / Gist .json)</span>
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={remoteUrl}
+                    onChange={(e) => setRemoteUrl(e.target.value)}
+                    placeholder="https://raw.githubusercontent.com/.../exam-pack.json"
+                    className="flex-1 px-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
+                  />
+                  <button
+                    type="button"
+                    disabled={urlLoading || !remoteUrl.trim()}
+                    onClick={handleFetchFromUrl}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-md bg-[#232F3E] hover:bg-[#161E27] disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    {urlLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Globe className="w-3.5 h-3.5 text-[#FF9900]" />
+                    )}
+                    <span>Tải từ Link</span>
+                  </button>
+                </div>
+              </div>
+
               <textarea
-                rows={10}
+                rows={9}
                 value={jsonText}
                 onChange={(e) => handleValidateJson(e.target.value)}
                 placeholder='{ "code": "SAA-C03", "title": "AWS Certified Solutions Architect – Associate", "questions": [ ... ] }'
@@ -405,6 +513,32 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
 
               {jsonResult && (
                 <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Người đóng góp / Nguồn (tùy chọn)
+                      </label>
+                      <input
+                        type="text"
+                        value={communityAuthor}
+                        onChange={(e) => setCommunityAuthor(e.target.value)}
+                        placeholder="VD: AWS Community Builder"
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Tags cộng đồng (tùy chọn)
+                      </label>
+                      <input
+                        type="text"
+                        value={communityTags}
+                        onChange={(e) => setCommunityTags(e.target.value)}
+                        placeholder="VD: SAA-C03, 2026, Full-Length"
+                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
+                      />
+                    </div>
+                  </div>
                   <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 text-xs text-emerald-900 flex items-center justify-between gap-2">
                     <div>
                       <strong>JSON hợp lệ!</strong> Phát hiện {jsonResult.exams.length} đề thi (
@@ -414,7 +548,7 @@ export const ImportExamModal: React.FC<ImportExamModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        onImportExams(jsonResult.exams);
+                        onImportExams(applyCommunityMeta(jsonResult.exams));
                         onClose();
                       }}
                       className="px-4 py-2 rounded bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs font-extrabold cursor-pointer shrink-0"

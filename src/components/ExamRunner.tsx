@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -13,14 +14,17 @@ import {
   Grid,
   HelpCircle,
   LayoutList,
+  Moon,
   NotebookPen,
   Pause,
   Play,
   Save,
+  Shuffle,
+  Sun,
   X,
   XCircle,
 } from 'lucide-react';
-import { Exam, ExamSession, UserAnswer } from '../types/exam';
+import { Exam, ExamQuestion, ExamSession, UserAnswer } from '../types/exam';
 import {
   formatCorrectAnswer,
   formatDuration,
@@ -28,13 +32,19 @@ import {
   isQuestionAnswered,
   isQuestionPartiallyAnswered,
 } from '../utils/scoring';
-import { downloadSessionJson } from '../utils/storage';
+import {
+  downloadSessionJson,
+  loadExamTheme,
+  saveExamTheme,
+} from '../utils/storage';
 import { QuestionWidget } from './QuestionWidget';
 import { ItemReviewScreen } from './ItemReviewScreen';
 
 interface ExamRunnerProps {
   exam: Exam;
   session: ExamSession;
+  isBookmarked: (examId: string, qNum: number) => boolean;
+  onToggleBookmark: (examId: string, qNum: number) => void;
   onUpdateSession: (session: ExamSession) => void;
   onSubmitSession: (finalSession: ExamSession) => void;
   onSaveAndExit: (session: ExamSession) => void;
@@ -43,6 +53,8 @@ interface ExamRunnerProps {
 export const ExamRunner: React.FC<ExamRunnerProps> = ({
   exam,
   session,
+  isBookmarked,
+  onToggleBookmark,
   onUpdateSession,
   onSubmitSession,
   onSaveAndExit,
@@ -54,16 +66,24 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [showReviewScreen, setShowReviewScreen] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => loadExamTheme() === 'dark');
   const [checkedQuestions, setCheckedQuestions] = useState<Record<number, boolean>>({});
   const [caseStudyExpanded, setCaseStudyExpanded] = useState(true);
 
   const activeQuestions = useMemo(() => {
+    if (session.questionOrder && session.questionOrder.length > 0) {
+      const byNum = new Map(exam.questions.map((q) => [q.number, q]));
+      const ordered = session.questionOrder
+        .map((n) => byNum.get(n))
+        .filter((q): q is ExamQuestion => Boolean(q));
+      if (ordered.length > 0) return ordered;
+    }
     if (session.questionFilterSubset && session.questionFilterSubset.length > 0) {
       const set = new Set(session.questionFilterSubset);
       return exam.questions.filter((q) => set.has(q.number));
     }
     return exam.questions;
-  }, [exam.questions, session.questionFilterSubset]);
+  }, [exam.questions, session.questionOrder, session.questionFilterSubset]);
 
   const currentIdx = Math.min(
     Math.max(0, session.currentQuestionIndex),
@@ -71,20 +91,28 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   );
   const currentQuestion = activeQuestions[currentIdx];
 
-  // Countdown timer tick (freezes while paused, auto-submits at 0)
+  // Timer tick (freezes while paused; counts up in untimed mode, counts down + auto-submits at 0 otherwise)
   useEffect(() => {
     if (isPaused) return;
     const timer = window.setInterval(() => {
-      onUpdateSession({
-        ...session,
-        remainingSeconds: Math.max(0, session.remainingSeconds - 1),
-      });
+      if (session.untimed) {
+        onUpdateSession({
+          ...session,
+          elapsedSeconds: (session.elapsedSeconds ?? 0) + 1,
+        });
+      } else {
+        onUpdateSession({
+          ...session,
+          remainingSeconds: Math.max(0, session.remainingSeconds - 1),
+          elapsedSeconds: (session.elapsedSeconds ?? 0) + 1,
+        });
+      }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [isPaused, session, onUpdateSession]);
 
   useEffect(() => {
-    if (session.remainingSeconds <= 0) {
+    if (!session.untimed && session.remainingSeconds <= 0) {
       onSubmitSession(session);
     }
   }, [session, onSubmitSession]);
@@ -239,8 +267,24 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   }
 
   const fontSizeClass = ['text-sm', 'text-[15px]', 'text-base sm:text-lg'][fontSizeIdx];
-  const timerWarning = session.remainingSeconds <= 300;
-  const timerCaution = session.remainingSeconds <= 900 && !timerWarning;
+  const timerWarning = !session.untimed && session.remainingSeconds <= 300;
+  const timerCaution = !session.untimed && session.remainingSeconds <= 900 && !timerWarning;
+  const bookmarked = isBookmarked(exam.id, currentQuestion.number);
+  const canCheckInstant = session.mode === 'practice' || session.mode === 'review';
+  const modeLabel =
+    session.mode === 'exam'
+      ? 'Strict Exam Simulation'
+      : session.mode === 'practice'
+        ? 'Practice Study Mode'
+        : session.mode === 'review'
+          ? 'Rapid Review Mode'
+          : 'Quick Timed Sprint';
+
+  const handleToggleDarkMode = () => {
+    const next = !darkMode;
+    setDarkMode(next);
+    saveExamTheme(next ? 'dark' : 'light');
+  };
 
   const formatLabel =
     currentQuestion.type === 'single'
@@ -260,13 +304,17 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     });
 
   const isCheckedInPractice =
-    session.mode === 'practice' && Boolean(checkedQuestions[currentQuestion.number]);
+    canCheckInstant && Boolean(checkedQuestions[currentQuestion.number]);
   const isPracticeCorrect = isCheckedInPractice
     ? gradeQuestion(currentQuestion, session.answers[currentQuestion.number])
     : false;
 
   return (
-    <div className="h-screen flex flex-col bg-[#F5F6F8] overflow-hidden">
+    <div
+      className={`h-screen flex flex-col overflow-hidden ${
+        darkMode ? 'bg-[#0F172A] text-slate-100' : 'bg-[#F5F6F8]'
+      }`}
+    >
       {/* Top Pearson VUE Dark Header */}
       <header className="bg-[#232F3E] text-white px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 border-b-2 border-[#FF9900] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -274,16 +322,24 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             {exam.code}
           </span>
           <div className="truncate">
-            <div className="text-sm font-bold truncate">{exam.title}</div>
+            <div className="text-sm font-bold truncate flex items-center gap-2">
+              <span>{exam.title}</span>
+              {(session.configSummary?.shuffleQuestions ||
+                session.configSummary?.shuffleOptions) && (
+                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-700 text-[10px] font-semibold text-amber-300">
+                  <Shuffle className="w-3 h-3" />
+                  Shuffled
+                </span>
+              )}
+            </div>
             <div className="text-[11px] text-slate-300 hidden sm:block">
-              Candidate: {session.candidateName} ·{' '}
-              {session.mode === 'exam' ? 'Strict Exam Simulation' : 'Practice Study Mode'}
+              Candidate: {session.candidateName} · {modeLabel}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4">
-          {/* Countdown Timer */}
+          {/* Timer */}
           <button
             type="button"
             onClick={() => setShowTimer((v) => !v)}
@@ -298,7 +354,11 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           >
             <Clock className="w-4 h-4 text-[#FF9900]" />
             <span>
-              {showTimer ? `Time Remaining: ${formatDuration(session.remainingSeconds)}` : 'Timer Hidden'}
+              {!showTimer
+                ? 'Timer Hidden'
+                : session.untimed
+                  ? `Elapsed: ${formatDuration(session.elapsedSeconds ?? 0)}`
+                  : `Time Remaining: ${formatDuration(session.remainingSeconds)}`}
             </span>
             {showTimer ? (
               <EyeOff className="w-3.5 h-3.5 text-slate-400" />
@@ -315,7 +375,13 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
       </header>
 
       {/* Secondary Pearson VUE Toolbar */}
-      <div className="bg-[#EEF1F5] border-b border-slate-300 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div
+        className={`border-b px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+          darkMode
+            ? 'bg-slate-900 border-slate-700 text-slate-200'
+            : 'bg-[#EEF1F5] border-slate-300'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -323,17 +389,40 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-bold transition cursor-pointer ${
               isFlagged
                 ? 'bg-[#FFF3CD] border-[#FF9900] text-[#9A3412]'
-                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                : darkMode
+                  ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
             }`}
           >
             <Flag className={`w-3.5 h-3.5 ${isFlagged ? 'fill-[#FF9900] text-[#FF9900]' : ''}`} />
-            <span>{isFlagged ? 'Flagged for Review' : 'Flag for Review'}</span>
+            <span>{isFlagged ? 'Flagged' : 'Flag for Review'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(exam.id, currentQuestion.number)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-bold transition cursor-pointer ${
+              bookmarked
+                ? 'bg-blue-100 border-[#0073BB] text-[#005B96]'
+                : darkMode
+                  ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Bookmark
+              className={`w-3.5 h-3.5 ${bookmarked ? 'fill-[#0073BB] text-[#0073BB]' : ''}`}
+            />
+            <span>{bookmarked ? 'Đã lưu' : 'Lưu câu'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowScratchpad(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
+              darkMode
+                ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
           >
             <NotebookPen className="w-3.5 h-3.5 text-[#0073BB]" />
             <span>Scratchpad</span>
@@ -342,17 +431,25 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           <button
             type="button"
             onClick={handleClearAnswer}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
+              darkMode
+                ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
           >
-            <Eraser className="w-3.5 h-3.5 text-slate-500" />
-            <span>Clear Answer</span>
+            <Eraser className="w-3.5 h-3.5 text-slate-400" />
+            <span>Clear</span>
           </button>
 
-          <div className="inline-flex items-center border border-slate-300 rounded bg-white overflow-hidden">
+          <div
+            className={`inline-flex items-center border rounded overflow-hidden ${
+              darkMode ? 'bg-slate-800 border-slate-600' : 'bg-white border-slate-300'
+            }`}
+          >
             <button
               type="button"
               onClick={() => setFontSizeIdx((i) => (i > 0 ? ((i - 1) as 0 | 1 | 2) : 0))}
-              className="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 border-r border-slate-200 cursor-pointer"
+              className="px-2 py-1 text-xs font-bold hover:bg-slate-500/20 border-r border-slate-300/50 cursor-pointer"
               title="Thu nhỏ cỡ chữ"
             >
               A-
@@ -360,12 +457,25 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             <button
               type="button"
               onClick={() => setFontSizeIdx((i) => (i < 2 ? ((i + 1) as 0 | 1 | 2) : 2))}
-              className="px-2 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="px-2 py-1 text-xs font-bold hover:bg-slate-500/20 cursor-pointer"
               title="Phóng to cỡ chữ"
             >
               A+
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={handleToggleDarkMode}
+            title={darkMode ? 'Chuyển giao diện Sáng' : 'Chuyển giao diện Tối (High Contrast)'}
+            className={`p-1.5 rounded border cursor-pointer ${
+              darkMode
+                ? 'bg-slate-800 border-slate-600 text-amber-300 hover:bg-slate-700'
+                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
         <div className="flex items-center gap-3 text-xs text-slate-600">
@@ -426,25 +536,56 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           )}
 
           {/* Question Card */}
-          <section className="bg-white rounded-lg border border-slate-300 shadow-xs overflow-hidden">
-            <div className="border-t-4 border-t-[#FF9900] bg-slate-50 px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <section
+            className={`rounded-lg border shadow-xs overflow-hidden ${
+              darkMode
+                ? 'bg-slate-900 border-slate-700'
+                : 'bg-white border-slate-300'
+            }`}
+          >
+            <div
+              className={`border-t-4 border-t-[#FF9900] px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                darkMode
+                  ? 'bg-slate-800/80 border-slate-700'
+                  : 'bg-slate-50 border-slate-200'
+              }`}
+            >
               <div className="flex items-center gap-2.5">
-                <span className="font-extrabold text-sm sm:text-base text-[#16191F]">
-                  Question {currentQuestion.number}
+                <span
+                  className={`font-extrabold text-sm sm:text-base ${
+                    darkMode ? 'text-white' : 'text-[#16191F]'
+                  }`}
+                >
+                  Question {currentIdx + 1}
+                  {currentQuestion.number !== currentIdx + 1 && (
+                    <span className="ml-1.5 text-xs font-normal text-slate-400">
+                      (Gốc Q{currentQuestion.number})
+                    </span>
+                  )}
                 </span>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200/80 text-slate-700">
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                    darkMode
+                      ? 'bg-slate-700 text-slate-200'
+                      : 'bg-slate-200/80 text-slate-700'
+                  }`}
+                >
                   {formatLabel}
                 </span>
               </div>
-              {session.mode === 'practice' && (
-                <span className="text-[11px] font-medium text-slate-500">
+              {canCheckInstant && (
+                <span className="text-[11px] font-medium text-slate-400">
                   {currentQuestion.domain}
                 </span>
               )}
             </div>
 
             <div className="p-5 sm:p-6 space-y-6">
-              <p className={`text-[#16191F] font-medium leading-relaxed ${fontSizeClass}`}>
+              <p
+                className={`font-medium leading-relaxed ${fontSizeClass} ${
+                  darkMode ? 'text-slate-100' : 'text-[#16191F]'
+                }`}
+              >
                 {currentQuestion.prompt}
               </p>
 
@@ -453,13 +594,15 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                 answer={session.answers[currentQuestion.number]}
                 strikethroughs={session.strikethroughs[currentQuestion.number] ?? []}
                 fontSizeClass={fontSizeClass}
+                displayOptionOrder={session.optionOrderMap?.[currentQuestion.number]}
+                darkMode={darkMode}
                 onChangeAnswer={handleChangeAnswer}
                 onToggleStrikethrough={handleToggleStrikethrough}
               />
 
-              {/* Practice Mode Instant Answer Check */}
-              {session.mode === 'practice' && (
-                <div className="pt-3 border-t border-slate-200 space-y-3">
+              {/* Practice / Review Mode Instant Answer Check */}
+              {canCheckInstant && (
+                <div className="pt-3 border-t border-slate-200/60 space-y-3">
                   {!isCheckedInPractice ? (
                     <button
                       type="button"
@@ -478,8 +621,8 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                     <div
                       className={`rounded-lg border p-4 space-y-2 ${
                         isPracticeCorrect
-                          ? 'bg-emerald-50 border-emerald-200'
-                          : 'bg-rose-50 border-rose-200'
+                          ? 'bg-emerald-50 border-emerald-200 text-slate-900'
+                          : 'bg-rose-50 border-rose-200 text-slate-900'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -493,7 +636,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                             <>
                               <XCircle className="w-5 h-5 text-rose-600" />
                               <span className="text-rose-800">
-                                Chưa đúng — Đáp án đúng: {formatCorrectAnswer(currentQuestion)}
+                                Đáp án đúng: {formatCorrectAnswer(currentQuestion)}
                               </span>
                             </>
                           )}
@@ -633,7 +776,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    {q.number}
+                    {idx + 1}
                     {flagged && (
                       <Flag className="w-3 h-3 text-[#FF9900] fill-[#FF9900] absolute top-1 right-1" />
                     )}
@@ -720,10 +863,12 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               <div className="grid grid-cols-3 gap-2.5 text-center bg-slate-50 border border-slate-200 rounded-lg p-3">
                 <div>
                   <div className="text-[11px] uppercase font-semibold text-slate-500">
-                    Thời gian còn
+                    {session.untimed ? 'Đã làm được' : 'Thời gian còn'}
                   </div>
                   <div className="font-mono font-extrabold text-base text-[#0073BB] mt-0.5">
-                    {formatDuration(session.remainingSeconds)}
+                    {session.untimed
+                      ? formatDuration(session.elapsedSeconds ?? 0)
+                      : formatDuration(session.remainingSeconds)}
                   </div>
                 </div>
                 <div className="border-x border-slate-200">

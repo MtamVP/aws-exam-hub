@@ -16,6 +16,8 @@ interface QuestionWidgetProps {
   answer: UserAnswer | undefined;
   strikethroughs: string[];
   fontSizeClass: string;
+  displayOptionOrder?: string[];
+  darkMode?: boolean;
   onChangeAnswer: (ans: UserAnswer) => void;
   onToggleStrikethrough: (optionId: string) => void;
 }
@@ -25,6 +27,8 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
   answer,
   strikethroughs,
   fontSizeClass,
+  displayOptionOrder,
+  darkMode = false,
   onChangeAnswer,
   onToggleStrikethrough,
 }) => {
@@ -32,14 +36,26 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
   const [draggedOrderIdx, setDraggedOrderIdx] = useState<number | null>(null);
   const [draggedMatchLetter, setDraggedMatchLetter] = useState<string | null>(null);
 
+  const orderedOptions = React.useMemo(() => {
+    if (!displayOptionOrder || displayOptionOrder.length !== question.options.length) {
+      return question.options;
+    }
+    const map = new Map(question.options.map((o) => [o.id, o]));
+    const resolved = displayOptionOrder
+      .map((id) => map.get(id))
+      .filter((o): o is ExamQuestion['options'][number] => Boolean(o));
+    return resolved.length === question.options.length ? resolved : question.options;
+  }, [displayOptionOrder, question.options]);
+
   // SINGLE CHOICE
   if (question.type === 'single') {
     const selectedId = answer?.selected?.[0];
     return (
       <div className="space-y-2.5">
-        {question.options.map((opt) => {
+        {orderedOptions.map((opt, displayIdx) => {
           const isSelected = selectedId === opt.id;
           const isStruck = strikethroughs.includes(opt.id);
+          const visualLetter = String.fromCharCode(65 + displayIdx);
 
           return (
             <div
@@ -60,8 +76,12 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
               }}
               className={`group flex items-start gap-3.5 p-3.5 rounded-md border transition cursor-pointer select-none ${
                 isSelected
-                  ? 'border-[#0073BB] bg-[#EBF5FF] ring-1 ring-[#0073BB]'
-                  : 'border-slate-300 bg-white hover:border-slate-400 hover:bg-slate-50/80'
+                  ? darkMode
+                    ? 'border-[#38BDF8] bg-[#0F2942] ring-1 ring-[#38BDF8]'
+                    : 'border-[#0073BB] bg-[#EBF5FF] ring-1 ring-[#0073BB]'
+                  : darkMode
+                    ? 'border-slate-700 bg-slate-800/80 hover:border-slate-500 hover:bg-slate-800'
+                    : 'border-slate-300 bg-white hover:border-slate-400 hover:bg-slate-50/80'
               }`}
             >
               {/* Circular Radio */}
@@ -69,17 +89,25 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
                 className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
                   isSelected
                     ? 'border-[#0073BB] bg-white'
-                    : 'border-slate-400 group-hover:border-slate-600'
+                    : 'border-slate-400 group-hover:border-slate-500'
                 }`}
               >
                 {isSelected && <div className="w-2.5 h-2.5 rounded-full bg-[#0073BB]" />}
               </div>
 
               <div className={`flex-1 leading-relaxed ${fontSizeClass}`}>
-                <span className="font-bold text-[#232F3E] mr-2">{opt.id}.</span>
+                <span
+                  className={`font-bold mr-2 ${darkMode ? 'text-[#FF9900]' : 'text-[#232F3E]'}`}
+                >
+                  {visualLetter}.
+                </span>
                 <span
                   className={
-                    isStruck ? 'line-through text-slate-400' : 'text-[#16191F]'
+                    isStruck
+                      ? 'line-through text-slate-400'
+                      : darkMode
+                        ? 'text-slate-100'
+                        : 'text-[#16191F]'
                   }
                 >
                   {opt.text}
@@ -149,9 +177,10 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {question.options.map((opt) => {
+          {orderedOptions.map((opt, displayIdx) => {
             const isSelected = selected.includes(opt.id);
             const isStruck = strikethroughs.includes(opt.id);
+            const visualLetter = String.fromCharCode(65 + displayIdx);
 
             return (
               <div
@@ -172,8 +201,12 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
                 }}
                 className={`group flex items-start gap-3.5 p-3.5 rounded-md border transition cursor-pointer select-none ${
                   isSelected
-                    ? 'border-[#0073BB] bg-[#EBF5FF] ring-1 ring-[#0073BB]'
-                    : 'border-slate-300 bg-white hover:border-slate-400 hover:bg-slate-50/80'
+                    ? darkMode
+                      ? 'border-[#38BDF8] bg-[#0F2942] ring-1 ring-[#38BDF8]'
+                      : 'border-[#0073BB] bg-[#EBF5FF] ring-1 ring-[#0073BB]'
+                    : darkMode
+                      ? 'border-slate-700 bg-slate-800/80 hover:border-slate-500 hover:bg-slate-800'
+                      : 'border-slate-300 bg-white hover:border-slate-400 hover:bg-slate-50/80'
                 }`}
               >
                 {/* Square Checkbox */}
@@ -181,17 +214,25 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
                   className={`mt-0.5 w-5 h-5 rounded border-2 flex items-center justify-center shrink-0 transition ${
                     isSelected
                       ? 'border-[#0073BB] bg-[#0073BB] text-white'
-                      : 'border-slate-400 bg-white group-hover:border-slate-600'
+                      : 'border-slate-400 bg-white group-hover:border-slate-500'
                   }`}
                 >
                   {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                 </div>
 
                 <div className={`flex-1 leading-relaxed ${fontSizeClass}`}>
-                  <span className="font-bold text-[#232F3E] mr-2">{opt.id}.</span>
+                  <span
+                    className={`font-bold mr-2 ${darkMode ? 'text-[#FF9900]' : 'text-[#232F3E]'}`}
+                  >
+                    {visualLetter}.
+                  </span>
                   <span
                     className={
-                      isStruck ? 'line-through text-slate-400' : 'text-[#16191F]'
+                      isStruck
+                        ? 'line-through text-slate-400'
+                        : darkMode
+                          ? 'text-slate-100'
+                          : 'text-[#16191F]'
                     }
                   >
                     {opt.text}

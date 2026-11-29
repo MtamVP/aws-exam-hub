@@ -1,10 +1,12 @@
-import { Exam, ExamAttempt, ExamSession } from '../types/exam';
+import { BookmarkEntry, Exam, ExamAttempt, ExamMode, ExamSession } from '../types/exam';
 
 const KEYS = {
   CUSTOM_EXAMS: 'aws_sim_custom_exams_v1',
   ATTEMPTS: 'aws_sim_attempts_v1',
   ACTIVE_SESSIONS: 'aws_sim_active_sessions_v1',
   CANDIDATE_NAME: 'aws_sim_candidate_name_v1',
+  BOOKMARKS: 'aws_sim_bookmarks_v1',
+  EXAM_THEME: 'aws_sim_exam_theme_v1',
 };
 
 function safeReadJson<T>(key: string, fallback: T): T {
@@ -75,6 +77,91 @@ export function saveCandidateName(name: string): void {
   } catch {
     // ignore
   }
+}
+
+export function loadBookmarks(): BookmarkEntry[] {
+  return safeReadJson<BookmarkEntry[]>(KEYS.BOOKMARKS, []);
+}
+
+export function saveBookmarks(list: BookmarkEntry[]): void {
+  safeWriteJson(KEYS.BOOKMARKS, list);
+}
+
+export function loadExamTheme(): 'light' | 'dark' {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'light';
+    return window.localStorage.getItem(KEYS.EXAM_THEME) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function saveExamTheme(theme: 'light' | 'dark'): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(KEYS.EXAM_THEME, theme);
+  } catch {
+    // ignore
+  }
+}
+
+export function downloadCommunityBundle(exams: Exam[], filename = 'aws-community-exam-pack.json'): void {
+  const blob = new Blob([JSON.stringify(exams, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportAttemptsToCsv(attempts: ExamAttempt[]): void {
+  const escapeCsv = (val: string | number | boolean) => {
+    const str = String(val);
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+  const header = [
+    'Exam Code',
+    'Exam Title',
+    'Candidate',
+    'Mode',
+    'Completed At',
+    'Time Used (sec)',
+    'Scaled Score',
+    'Passing Score',
+    'Result',
+    'Scored Correct',
+    'Scored Total',
+    'Total Correct',
+    'Total Questions',
+  ];
+  const rows = attempts.map((a) =>
+    [
+      a.examCode,
+      a.examTitle,
+      a.candidateName,
+      a.mode,
+      a.completedAt,
+      a.timeUsedSeconds,
+      a.scaledScore,
+      a.passingScore,
+      a.passed ? 'PASS' : 'FAIL',
+      a.scoredCorrect,
+      a.scoredTotal,
+      a.totalCorrect,
+      a.totalQuestions,
+    ]
+      .map(escapeCsv)
+      .join(','),
+  );
+  const csvContent = '\uFEFF' + [header.join(','), ...rows].join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `aws-exam-history-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export interface ExportedSessionPayload {
@@ -167,16 +254,21 @@ export function parseSessionImportJson(
     );
   }
 
+  const validModes: ExamMode[] = ['exam', 'practice', 'review', 'sprint'];
+  const resolvedMode: ExamMode = validModes.includes(rawSession.mode as ExamMode)
+    ? (rawSession.mode as ExamMode)
+    : 'exam';
+
   const normalizedSession: ExamSession = {
     examId: matchedExam.id,
     candidateName:
       typeof rawSession.candidateName === 'string' && rawSession.candidateName.trim()
         ? rawSession.candidateName
         : 'AWS Candidate',
-    mode: rawSession.mode === 'practice' ? 'practice' : 'exam',
+    mode: resolvedMode,
     startedAt:
       typeof rawSession.startedAt === 'string' ? rawSession.startedAt : new Date().toISOString(),
-    remainingSeconds: Math.max(1, Math.floor(rawSession.remainingSeconds)),
+    remainingSeconds: Math.max(0, Math.floor(rawSession.remainingSeconds)),
     currentQuestionIndex: Math.min(
       Math.max(0, Math.floor(rawSession.currentQuestionIndex)),
       Math.max(0, matchedExam.questions.length - 1),
@@ -191,6 +283,24 @@ export function parseSessionImportJson(
     questionFilterSubset: Array.isArray(rawSession.questionFilterSubset)
       ? rawSession.questionFilterSubset.map(Number)
       : undefined,
+    questionOrder: Array.isArray(rawSession.questionOrder)
+      ? rawSession.questionOrder.map(Number)
+      : undefined,
+    optionOrderMap:
+      rawSession.optionOrderMap && typeof rawSession.optionOrderMap === 'object'
+        ? rawSession.optionOrderMap
+        : undefined,
+    untimed: typeof rawSession.untimed === 'boolean' ? rawSession.untimed : undefined,
+    elapsedSeconds:
+      typeof rawSession.elapsedSeconds === 'number' ? rawSession.elapsedSeconds : undefined,
+    timeAllowedSeconds:
+      typeof rawSession.timeAllowedSeconds === 'number'
+        ? rawSession.timeAllowedSeconds
+        : undefined,
+    configSummary:
+      rawSession.configSummary && typeof rawSession.configSummary === 'object'
+        ? rawSession.configSummary
+        : undefined,
   };
 
   return {

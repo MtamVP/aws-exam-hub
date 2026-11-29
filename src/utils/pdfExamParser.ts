@@ -1021,6 +1021,8 @@ export function parseExamsFromJson(rawJson: string): ParseResult {
       questions,
       source: 'json',
       createdAt: new Date().toISOString(),
+      author: typeof obj.author === 'string' && obj.author.trim() ? obj.author.trim() : undefined,
+      tags: Array.isArray(obj.tags) ? obj.tags.map(String).filter(Boolean) : undefined,
     });
   });
 

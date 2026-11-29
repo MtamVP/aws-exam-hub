@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  Check,
   CheckCircle2,
+  Copy,
   Flag,
   Printer,
   RotateCcw,
@@ -9,7 +12,7 @@ import {
   Target,
   XCircle,
 } from 'lucide-react';
-import { Exam, ExamAttempt } from '../types/exam';
+import { Exam, ExamAttempt, ExamQuestion } from '../types/exam';
 import {
   formatAnswerSummary,
   formatCorrectAnswer,
@@ -19,6 +22,8 @@ import {
 interface ScoreReportProps {
   exam: Exam;
   attempt: ExamAttempt;
+  isBookmarked: (examId: string, qNum: number) => boolean;
+  onToggleBookmark: (examId: string, qNum: number) => void;
   onBackToDashboard: () => void;
   onRetakeFull: () => void;
   onPracticeIncorrect: (missedQuestionNumbers: number[]) => void;
@@ -27,6 +32,8 @@ interface ScoreReportProps {
 export const ScoreReport: React.FC<ScoreReportProps> = ({
   exam,
   attempt,
+  isBookmarked,
+  onToggleBookmark,
   onBackToDashboard,
   onRetakeFull,
   onPracticeIncorrect,
@@ -36,6 +43,19 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   >('all');
   const [domainFilter, setDomainFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
+  const [copiedQNum, setCopiedQNum] = useState<number | null>(null);
+
+  const handleCopyQuestionMarkdown = async (q: ExamQuestion) => {
+    const opts = q.options.map((o) => `- **${o.id}.** ${o.text}`).join('\n');
+    const md = `### [${exam.code}] Question ${q.number} (${q.domain})\n\n${q.prompt}\n\n${opts}\n\n**Đáp án đúng:** \`${formatCorrectAnswer(q)}\`\n**Giải thích:** ${q.explanation}`;
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopiedQNum(q.number);
+      setTimeout(() => setCopiedQNum(null), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const missedNumbers = useMemo(
     () =>
@@ -443,8 +463,8 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     )}
                   </div>
 
-                  <div className="text-xs font-semibold">
-                    <span className="text-slate-500 mr-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                    <span className="text-slate-500">
                       Bạn chọn:{' '}
                       <strong className={isCorrect ? 'text-emerald-700' : 'text-rose-700'}>
                         {formatAnswerSummary(q, userAns)}
@@ -455,6 +475,45 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                         | Đáp án đúng: <strong>{formatCorrectAnswer(q)}</strong>
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => onToggleBookmark(exam.id, q.number)}
+                      title={
+                        isBookmarked(exam.id, q.number)
+                          ? 'Bỏ lưu khỏi Sổ tay'
+                          : 'Lưu câu hỏi vào Sổ tay'
+                      }
+                      className={`no-print inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
+                        isBookmarked(exam.id, q.number)
+                          ? 'bg-blue-100 border-[#0073BB] text-[#005B96]'
+                          : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3 h-3 ${
+                          isBookmarked(exam.id, q.number) ? 'fill-[#0073BB] text-[#0073BB]' : ''
+                        }`}
+                      />
+                      <span>{isBookmarked(exam.id, q.number) ? 'Đã lưu' : 'Lưu'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyQuestionMarkdown(q)}
+                      title="Copy câu hỏi & giải thích dạng Markdown để chia sẻ"
+                      className="no-print inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {copiedQNum === q.number ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600" />
+                          <span className="text-emerald-700">Đã copy</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy MD</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
 

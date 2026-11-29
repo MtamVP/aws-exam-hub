@@ -6,6 +6,7 @@ import {
   ExamSession,
   UserAnswer,
 } from '../types/exam';
+import { normalizeDomainKey } from './examBuilder';
 
 /**
  * Checks whether a question has a complete answer according to Pearson VUE rules.
@@ -97,15 +98,6 @@ export function gradeQuestion(q: ExamQuestion, ans?: UserAnswer): boolean {
 }
 
 /**
- * Extracts normalized domain prefix (e.g. "D1" from "D1: Cloud Concepts" or "Domain 1: ...").
- */
-function normalizeDomainKey(label: string): string {
-  const match = label.match(/(?:Domain|D)\s*(\d+)/i);
-  if (match) return `D${match[1]}`;
-  return label.trim().toLowerCase();
-}
-
-/**
  * Calculates official AWS scaled score (100 - 1000) and per-domain breakdown.
  * Scaled score formula: 100 + (Correct_Scored / Total_Scored) * 900.
  */
@@ -114,12 +106,18 @@ export function calculateExamResult(
   session: ExamSession,
   completedAt = new Date().toISOString(),
 ): ExamAttempt {
-  const activeNumbers = session.questionFilterSubset
-    ? new Set(session.questionFilterSubset)
-    : null;
-  const activeQuestions = activeNumbers
-    ? exam.questions.filter((q) => activeNumbers.has(q.number))
-    : exam.questions;
+  let activeQuestions: ExamQuestion[];
+  if (session.questionOrder && session.questionOrder.length > 0) {
+    const byNum = new Map(exam.questions.map((q) => [q.number, q]));
+    activeQuestions = session.questionOrder
+      .map((num) => byNum.get(num))
+      .filter((q): q is ExamQuestion => Boolean(q));
+  } else if (session.questionFilterSubset && session.questionFilterSubset.length > 0) {
+    const activeNumbers = new Set(session.questionFilterSubset);
+    activeQuestions = exam.questions.filter((q) => activeNumbers.has(q.number));
+  } else {
+    activeQuestions = exam.questions;
+  }
 
   const questionResults: Record<number, boolean> = {};
   let scoredCorrect = 0;
@@ -210,11 +208,10 @@ export function calculateExamResult(
       };
     });
 
-  const timeAllowedSeconds = exam.timeAllowedMinutes * 60;
-  const timeUsedSeconds = Math.max(
-    0,
-    timeAllowedSeconds - session.remainingSeconds,
-  );
+  const timeAllowedSeconds = session.timeAllowedSeconds ?? exam.timeAllowedMinutes * 60;
+  const timeUsedSeconds = session.untimed
+    ? Math.max(0, session.elapsedSeconds ?? 0)
+    : Math.max(0, timeAllowedSeconds - session.remainingSeconds);
 
   return {
     id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -240,6 +237,7 @@ export function calculateExamResult(
     answers: session.answers,
     flagged: session.flagged,
     questionResults,
+    configSummary: session.configSummary,
   };
 }
 

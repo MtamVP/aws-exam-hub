@@ -78,7 +78,11 @@ export const ItemReviewScreen: React.FC<ItemReviewScreenProps> = ({
           </div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-[#161E27] border border-slate-600 font-mono text-sm font-bold text-[#FF9900]">
             <Clock className="w-4 h-4" />
-            <span>{formatDuration(session.remainingSeconds)}</span>
+            <span>
+              {session.untimed
+                ? `Elapsed: ${formatDuration(session.elapsedSeconds ?? 0)}`
+                : formatDuration(session.remainingSeconds)}
+            </span>
           </div>
         </div>
       </header>
@@ -182,7 +186,12 @@ export const ItemReviewScreen: React.FC<ItemReviewScreenProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-bold text-sm text-[#16191F]">
-                            Question {q.number}
+                            #{idx + 1}{' '}
+                            {q.number !== idx + 1 && (
+                              <span className="text-xs font-normal text-slate-500">
+                                (Gốc Q{q.number})
+                              </span>
+                            )}
                           </span>
                           {flagged && (
                             <Flag className="w-3.5 h-3.5 text-[#FF9900] fill-[#FF9900]" />
