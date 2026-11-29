@@ -8,6 +8,7 @@ import {
   loadAttempts,
   loadCandidateName,
   loadCustomExams,
+  parseSessionImportJson,
   saveActiveSession,
   saveAttempts,
   saveCandidateName,
@@ -36,6 +37,10 @@ export const App: React.FC = () => {
   );
   const [view, setView] = useState<ViewState>({ name: 'dashboard' });
   const [importModalTab, setImportModalTab] = useState<'pdf' | 'json' | 'prompt' | null>(null);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const allExams = useMemo(() => [...BUILTIN_EXAMS, ...customExams], [customExams]);
 
@@ -143,6 +148,30 @@ export const App: React.FC = () => {
     [attempts],
   );
 
+  const handleImportSessionFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const { exam, session, shouldSaveCustomExam } = parseSessionImportJson(text, allExams);
+        if (shouldSaveCustomExam) {
+          const updatedCustom = [exam, ...customExams];
+          setCustomExams(updatedCustom);
+          saveCustomExams(updatedCustom);
+        }
+        saveActiveSession(session);
+        setActiveSessions((prev) => ({ ...prev, [exam.id]: session }));
+        setStatusBanner(null);
+        setView({ name: 'running', examId: exam.id });
+      } catch (err) {
+        setStatusBanner({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Không thể nhập file phiên làm bài.',
+        });
+      }
+    },
+    [allExams, customExams],
+  );
+
   return (
     <>
       {view.name === 'dashboard' && (
@@ -150,6 +179,9 @@ export const App: React.FC = () => {
           exams={allExams}
           attempts={attempts}
           activeSessions={activeSessions}
+          statusBanner={statusBanner}
+          onDismissBanner={() => setStatusBanner(null)}
+          onImportSessionFile={handleImportSessionFile}
           onSelectExam={(exam) => setView({ name: 'lobby', examId: exam.id })}
           onResumeSession={(exam) => setView({ name: 'running', examId: exam.id })}
           onDiscardSession={handleDiscardSession}

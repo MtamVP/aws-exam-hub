@@ -26,6 +26,10 @@ import {
   parseStructuredPagesToExams,
 } from '../src/utils/pdfExamParser';
 import { SAMPLE_EXAM_JSON } from '../src/utils/promptTemplates';
+import {
+  buildSessionExportJson,
+  parseSessionImportJson,
+} from '../src/utils/storage';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -269,6 +273,39 @@ function verifyParsers() {
   console.log('✔ JSON & PDF layout parsers verified (cover, matching 2-col, multiple, caseStudy, 5-col key table)');
 }
 
+function verifyPortableSessionRoundtrip() {
+  const session = makeSession(CLF_C02_EXAM, { 1: { selected: ['B'] }, 5: { selected: ['A', 'C'] } });
+  session.currentQuestionIndex = 12;
+  session.flagged = [5, 12];
+  session.scratchpad = 'Check IAM vs KMS';
+
+  const exported = buildSessionExportJson(CLF_C02_EXAM, session);
+  const imported = parseSessionImportJson(exported, [CLF_C02_EXAM, AIF_C01_EXAM]);
+  check.equal(imported.exam.id, CLF_C02_EXAM.id);
+  check.equal(imported.shouldSaveCustomExam, false);
+  check.equal(imported.session.currentQuestionIndex, 12);
+  check.deepEqual(imported.session.flagged, [5, 12]);
+  check.equal(imported.session.scratchpad, 'Check IAM vs KMS');
+
+  // Custom exam roundtrip when target device doesn't have the custom exam yet
+  const customExam = parseExamsFromJson(SAMPLE_EXAM_JSON).exams[0];
+  const customSession = makeSession(customExam, { 1: { selected: ['B'] } });
+  const exportedCustom = buildSessionExportJson(customExam, customSession);
+  const importedCustom = parseSessionImportJson(exportedCustom, [CLF_C02_EXAM]);
+  check.equal(importedCustom.shouldSaveCustomExam, true);
+  check.equal(importedCustom.exam.code, 'SAA-SAMPLE');
+
+  // Reject invalid JSON
+  let threw = false;
+  try {
+    parseSessionImportJson('{"bad": true}', [CLF_C02_EXAM]);
+  } catch {
+    threw = true;
+  }
+  check.ok(threw, 'Invalid session JSON must throw');
+  console.log('✔ Portable session export/import verified (builtin, custom exam embedded, invalid rejected)');
+}
+
 verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
 verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
 check.equal(AIF_C01_EXAM.questions[12].type, 'ordering');
@@ -278,4 +315,5 @@ check.equal(AIF_C01_EXAM.questions[49].type, 'matching');
 check.ok(AIF_C01_EXAM.questions[25].caseStudy && AIF_C01_EXAM.questions[27].caseStudy);
 verifyScoringEngine();
 verifyParsers();
+verifyPortableSessionRoundtrip();
 console.log('\nALL VERIFICATION CHECKS PASSED!');

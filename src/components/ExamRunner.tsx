@@ -5,6 +5,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Download,
   Eraser,
   Eye,
   EyeOff,
@@ -13,6 +14,9 @@ import {
   HelpCircle,
   LayoutList,
   NotebookPen,
+  Pause,
+  Play,
+  Save,
   X,
   XCircle,
 } from 'lucide-react';
@@ -24,6 +28,7 @@ import {
   isQuestionAnswered,
   isQuestionPartiallyAnswered,
 } from '../utils/scoring';
+import { downloadSessionJson } from '../utils/storage';
 import { QuestionWidget } from './QuestionWidget';
 import { ItemReviewScreen } from './ItemReviewScreen';
 
@@ -48,6 +53,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   const [navFilter, setNavFilter] = useState<'all' | 'unanswered' | 'flagged'>('all');
   const [showScratchpad, setShowScratchpad] = useState(false);
   const [showReviewScreen, setShowReviewScreen] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [checkedQuestions, setCheckedQuestions] = useState<Record<number, boolean>>({});
   const [caseStudyExpanded, setCaseStudyExpanded] = useState(true);
 
@@ -65,8 +71,9 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
   );
   const currentQuestion = activeQuestions[currentIdx];
 
-  // Countdown timer tick (auto-submit at 0)
+  // Countdown timer tick (freezes while paused, auto-submits at 0)
   useEffect(() => {
+    if (isPaused) return;
     const timer = window.setInterval(() => {
       onUpdateSession({
         ...session,
@@ -74,7 +81,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [session, onUpdateSession]);
+  }, [isPaused, session, onUpdateSession]);
 
   useEffect(() => {
     if (session.remainingSeconds <= 0) {
@@ -153,6 +160,14 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
       }
       if (showReviewScreen || showScratchpad) return;
 
+      if (e.key === 'Escape' || e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setIsPaused((prev) => !prev);
+        return;
+      }
+
+      if (isPaused) return;
+
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         if (currentIdx < activeQuestions.length - 1) goToIndex(currentIdx + 1);
@@ -195,6 +210,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
     session.answers,
     showReviewScreen,
     showScratchpad,
+    isPaused,
     toggleFlag,
   ]);
 
@@ -362,6 +378,14 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
           <span>
             Flagged: <strong className="text-[#C45500]">{session.flagged.length}</strong>
           </span>
+          <button
+            type="button"
+            onClick={() => setIsPaused(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold cursor-pointer"
+          >
+            <Pause className="w-3.5 h-3.5" />
+            <span>Tạm dừng</span>
+          </button>
           <button
             type="button"
             onClick={() => onSaveAndExit(session)}
@@ -672,6 +696,85 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                   className="px-4 py-1.5 rounded bg-[#232F3E] text-white text-xs font-semibold cursor-pointer"
                 >
                   Đóng nháp
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Exam Pause / Break Modal Overlay */}
+      {isPaused && (
+        <div className="fixed inset-0 z-50 backdrop-blur-md bg-[#232F3E]/90 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-[#232F3E] text-white px-5 py-4 border-b-2 border-[#FF9900]">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#FF9900]">
+                EXAM PAUSED — ĐANG TẠM NGHỈ
+              </div>
+              <h2 className="text-lg font-bold mt-0.5">
+                {exam.code} — {exam.title}
+              </h2>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-3 gap-2.5 text-center bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div>
+                  <div className="text-[11px] uppercase font-semibold text-slate-500">
+                    Thời gian còn
+                  </div>
+                  <div className="font-mono font-extrabold text-base text-[#0073BB] mt-0.5">
+                    {formatDuration(session.remainingSeconds)}
+                  </div>
+                </div>
+                <div className="border-x border-slate-200">
+                  <div className="text-[11px] uppercase font-semibold text-slate-500">
+                    Đã làm
+                  </div>
+                  <div className="font-bold text-base text-[#16191F] mt-0.5">
+                    {answeredCount}/{activeQuestions.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] uppercase font-semibold text-slate-500">
+                    Gắn cờ Flag
+                  </div>
+                  <div className="font-bold text-base text-[#C45500] mt-0.5">
+                    {session.flagged.length}
+                  </div>
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Đồng hồ đã tạm đóng băng và nội dung đề thi được che lại. Tiến độ của thí sinh{' '}
+                <strong>{session.candidateName}</strong> đã tự động lưu trên trình duyệt này.
+              </p>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsPaused(false)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-sm font-extrabold transition cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>Tiếp tục làm bài</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => downloadSessionJson(exam, session)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4 text-[#0073BB]" />
+                  <span>Xuất file phiên làm bài (.json) để chuyển máy</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onSaveAndExit(session)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer"
+                >
+                  <Save className="w-4 h-4 text-slate-500" />
+                  <span>Lưu &amp; Thoát ra Dashboard</span>
                 </button>
               </div>
             </div>

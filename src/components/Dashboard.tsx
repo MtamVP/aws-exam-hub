@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Award,
   BookOpen,
   CheckCircle2,
@@ -14,15 +15,21 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  Upload,
+  X,
   XCircle,
 } from 'lucide-react';
 import { CertificationLevel, Exam, ExamAttempt, ExamSession } from '../types/exam';
 import { formatDuration, isQuestionAnswered } from '../utils/scoring';
+import { downloadSessionJson } from '../utils/storage';
 
 interface DashboardProps {
   exams: Exam[];
   attempts: ExamAttempt[];
   activeSessions: Record<string, ExamSession>;
+  statusBanner?: { type: 'success' | 'error'; text: string } | null;
+  onDismissBanner?: () => void;
+  onImportSessionFile: (file: File) => void;
   onSelectExam: (exam: Exam) => void;
   onResumeSession: (exam: Exam, session: ExamSession) => void;
   onDiscardSession: (examId: string) => void;
@@ -59,6 +66,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   exams,
   attempts,
   activeSessions,
+  statusBanner,
+  onDismissBanner,
+  onImportSessionFile,
   onSelectExam,
   onResumeSession,
   onDiscardSession,
@@ -70,6 +80,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [activeTab, setActiveTab] = useState<'library' | 'history'>('library');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterLevel, setFilterLevel] = useState<string>('ALL');
+  const sessionFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const stats = useMemo(() => {
     const totalAttempts = attempts.length;
@@ -127,6 +138,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              ref={sessionFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportSessionFile(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => sessionFileInputRef.current?.click()}
+              title="Nhập file phiên làm bài (.json) để làm tiếp từ máy khác"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-md border border-slate-500 bg-[#1B2531] hover:bg-[#2E3C4E] text-sm font-medium text-slate-100 transition cursor-pointer"
+            >
+              <Upload className="w-4 h-4 text-emerald-400" />
+              <span>Nhập phiên (.json)</span>
+            </button>
             <button
               type="button"
               onClick={() => onOpenImportModal('prompt')}
@@ -177,6 +208,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {statusBanner && (
+          <div
+            className={`rounded-lg border px-4 py-3 text-xs sm:text-sm flex items-center justify-between gap-3 ${
+              statusBanner.type === 'error'
+                ? 'bg-rose-50 border-rose-200 text-rose-900'
+                : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-medium">
+              {statusBanner.type === 'error' ? (
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              )}
+              <span>{statusBanner.text}</span>
+            </div>
+            {onDismissBanner && (
+              <button
+                type="button"
+                onClick={onDismissBanner}
+                className="p-1 rounded hover:bg-black/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
         {/* KPI Row */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-xs">
@@ -406,7 +464,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         {/* Active Session or Last Attempt Banner */}
                         <div className="mt-4 pt-3 border-t border-slate-100 space-y-2.5 mt-auto">
                           {session && (
-                            <div className="bg-amber-50 border border-amber-200 rounded-md p-2.5 flex items-center justify-between gap-2">
+                            <div className="bg-amber-50 border border-amber-200 rounded-md p-2.5 flex flex-wrap items-center justify-between gap-2">
                               <div className="text-xs text-amber-900">
                                 <span className="font-bold">Đang làm dở:</span> Câu{' '}
                                 {session.currentQuestionIndex + 1}/{exam.totalQuestions} · Đã chọn{' '}
@@ -415,15 +473,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                   {formatDuration(session.remainingSeconds)}
                                 </span>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => onDiscardSession(exam.id)}
-                                title="Hủy phiên làm dở"
-                                className="text-xs text-amber-800 hover:text-red-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Làm lại</span>
-                              </button>
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => downloadSessionJson(exam, session)}
+                                  title="Xuất file phiên làm bài (.json) để làm tiếp trên máy khác"
+                                  className="text-xs text-[#0073BB] hover:underline font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Xuất phiên</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDiscardSession(exam.id)}
+                                  title="Hủy phiên làm dở"
+                                  className="text-xs text-amber-800 hover:text-red-700 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Làm lại</span>
+                                </button>
+                              </div>
                             </div>
                           )}
 

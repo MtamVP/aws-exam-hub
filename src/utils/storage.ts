@@ -76,3 +76,126 @@ export function saveCandidateName(name: string): void {
     // ignore
   }
 }
+
+export interface ExportedSessionPayload {
+  schema: 'aws-exam-session-v1';
+  exportedAt: string;
+  examId: string;
+  examCode: string;
+  examTitle: string;
+  session: ExamSession;
+  customExam?: Exam;
+}
+
+export function buildSessionExportJson(exam: Exam, session: ExamSession): string {
+  const payload: ExportedSessionPayload = {
+    schema: 'aws-exam-session-v1',
+    exportedAt: new Date().toISOString(),
+    examId: exam.id,
+    examCode: exam.code,
+    examTitle: exam.title,
+    session: {
+      ...session,
+      examId: exam.id,
+    },
+    ...(exam.source !== 'builtin' ? { customExam: exam } : {}),
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function downloadSessionJson(exam: Exam, session: ExamSession): void {
+  const json = buildSessionExportJson(exam, session);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${exam.code.toLowerCase()}-session-${stamp}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function parseSessionImportJson(
+  rawJson: string,
+  availableExams: Exam[],
+): { exam: Exam; session: ExamSession; shouldSaveCustomExam: boolean } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('File không phải định dạng JSON hợp lệ.');
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Dữ liệu file phiên làm bài không hợp lệ.');
+  }
+
+  const obj = parsed as Partial<ExportedSessionPayload>;
+  if (obj.schema !== 'aws-exam-session-v1' || !obj.session || typeof obj.session !== 'object') {
+    throw new Error(
+      'File này không đúng định dạng phiên làm bài AWS Exam Hub (aws-exam-session-v1).',
+    );
+  }
+
+  const rawSession = obj.session as Partial<ExamSession>;
+  if (
+    typeof rawSession.examId !== 'string' ||
+    typeof rawSession.remainingSeconds !== 'number' ||
+    typeof rawSession.currentQuestionIndex !== 'number' ||
+    !rawSession.answers ||
+    typeof rawSession.answers !== 'object' ||
+    !Array.isArray(rawSession.flagged)
+  ) {
+    throw new Error('Dữ liệu phiên làm bài bị thiếu thông tin hoặc không hợp lệ.');
+  }
+
+  let matchedExam =
+    availableExams.find((e) => e.id === obj.examId || e.id === rawSession.examId) ??
+    (obj.examCode ? availableExams.find((e) => e.code === obj.examCode) : undefined);
+
+  let shouldSaveCustomExam = false;
+  if (!matchedExam && obj.customExam && Array.isArray(obj.customExam.questions)) {
+    matchedExam = obj.customExam;
+    shouldSaveCustomExam = true;
+  }
+
+  if (!matchedExam) {
+    throw new Error(
+      `Không tìm thấy đề thi (${obj.examCode || obj.examId || 'Unknown'}) trong hệ thống để khôi phục phiên làm bài.`,
+    );
+  }
+
+  const normalizedSession: ExamSession = {
+    examId: matchedExam.id,
+    candidateName:
+      typeof rawSession.candidateName === 'string' && rawSession.candidateName.trim()
+        ? rawSession.candidateName
+        : 'AWS Candidate',
+    mode: rawSession.mode === 'practice' ? 'practice' : 'exam',
+    startedAt:
+      typeof rawSession.startedAt === 'string' ? rawSession.startedAt : new Date().toISOString(),
+    remainingSeconds: Math.max(1, Math.floor(rawSession.remainingSeconds)),
+    currentQuestionIndex: Math.min(
+      Math.max(0, Math.floor(rawSession.currentQuestionIndex)),
+      Math.max(0, matchedExam.questions.length - 1),
+    ),
+    answers: rawSession.answers,
+    flagged: rawSession.flagged.map(Number).filter((n) => Number.isFinite(n)),
+    strikethroughs:
+      rawSession.strikethroughs && typeof rawSession.strikethroughs === 'object'
+        ? rawSession.strikethroughs
+        : {},
+    scratchpad: typeof rawSession.scratchpad === 'string' ? rawSession.scratchpad : '',
+    questionFilterSubset: Array.isArray(rawSession.questionFilterSubset)
+      ? rawSession.questionFilterSubset.map(Number)
+      : undefined,
+  };
+
+  return {
+    exam: matchedExam,
+    session: normalizedSession,
+    shouldSaveCustomExam,
+  };
+}
