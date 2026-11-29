@@ -40,7 +40,6 @@ import {
   isLikelyVietnamese,
   loadFreeQuestionCache,
   saveFreeQuestionCache,
-  segmentAwsTerms,
   translateQuestionFree,
 } from '../utils/translator';
 import {
@@ -51,23 +50,6 @@ import {
 import { GeminiSparkleIcon } from './AiTutorSidebar';
 
 type BilingualEngineMode = 'chrome-native' | 'api-auto';
-
-const AwsTranslatableText: React.FC<{ text: string }> = React.memo(({ text }) => {
-  const segments = useMemo(() => segmentAwsTerms(text), [text]);
-  return (
-    <>
-      {segments.map((seg, idx) =>
-        seg.isAwsTerm ? (
-          <span key={idx} translate="no" className="notranslate font-medium">
-            {seg.text}
-          </span>
-        ) : (
-          <span key={idx}>{seg.text}</span>
-        ),
-      )}
-    </>
-  );
-});
 
 interface ScoreReportProps {
   exam: Exam;
@@ -823,11 +805,11 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
               <div className="bg-[#E8F0FE]/70 border border-[#C2D7FA] rounded-md px-3 py-2 text-xs text-[#1E3A8A] flex items-start gap-2">
                 <Languages className="w-4 h-4 text-[#0B57D0] shrink-0 mt-0.5" />
                 <span>
-                  <strong>Chế độ Google Dịch Chrome (chỉ dịch khung phải · 0 giới hạn):</strong>{' '}
+                  <strong>Chế độ Google Dịch Chrome (chỉ dịch khung phải · nguyên bản):</strong>{' '}
                   Bấm <strong>Chuột phải → Dịch sang Tiếng Việt</strong> (hoặc biểu tượng Dịch trên
-                  thanh địa chỉ Chrome). Toàn bộ <strong>khung trái Tiếng Anh gốc</strong>, tiêu đề
-                  và <strong>tên dịch vụ AWS</strong> đã được khóa giữ nguyên bản; bấm nút{' '}
-                  <strong>2 màn hình</strong> ở từng câu không làm mất phần đã dịch.
+                  thanh địa chỉ Chrome). Chỉ có <strong>khung bên phải</strong> nhận Google Dịch
+                  nguyên câu từ trình duyệt, còn <strong>khung trái Tiếng Anh gốc</strong> và giao
+                  diện điều khiển được khóa giữ nguyên hoàn toàn.
                 </span>
               </div>
             )}
@@ -1175,7 +1157,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                           </span>
                         ) : translationEngine === 'chrome-native' ? (
                           <span
-                            title="Khung này mở cho Google Dịch tích hợp của Chrome (tự giữ nguyên tên dịch vụ AWS)"
+                            title="Khung này mở nguyên văn tiếng Anh cho Google Dịch tích hợp của Chrome"
                             className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 text-[10px] font-bold"
                           >
                             Google Dịch · 1 bên
@@ -1373,12 +1355,12 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                               <strong translate="no" className="notranslate">
                                 {q.caseStudy.title}:{' '}
                               </strong>
-                              <AwsTranslatableText text={q.caseStudy.content} />
+                              <span>{q.caseStudy.content}</span>
                             </div>
                           )}
 
                           <p className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
-                            <AwsTranslatableText text={q.prompt} />
+                            {q.prompt}
                           </p>
 
                           {q.type === 'matching' && q.matchingPrompts ? (
@@ -1402,7 +1384,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                       <span translate="no" className="notranslate mr-1">
                                         {mp.id}.
                                       </span>
-                                      <AwsTranslatableText text={mp.text} />
+                                      <span>{mp.text}</span>
                                     </div>
                                     <div className="mt-1">
                                       <span translate="no" className="notranslate">
@@ -1410,7 +1392,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                         <strong className="text-emerald-700">{expected}</strong> (
                                       </span>
                                       <span className="text-emerald-700 font-semibold">
-                                        <AwsTranslatableText text={optText} />
+                                        {optText}
                                       </span>
                                       <span translate="no" className="notranslate">
                                         )
@@ -1443,7 +1425,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                       <strong translate="no" className="notranslate mr-1.5">
                                         {opt.id}.
                                       </strong>
-                                      <AwsTranslatableText text={opt.text} />
+                                      <span>{opt.text}</span>
                                     </span>
                                     {isRightOpt && (
                                       <span
@@ -1488,7 +1470,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                 >
                                   Giải thích:
                                 </strong>
-                                <AwsTranslatableText text={q.explanation} />
+                                <span>{q.explanation}</span>
                               </div>
                             ))}
                         </div>
