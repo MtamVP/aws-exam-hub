@@ -1,7 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -14,25 +13,25 @@ import {
   Send,
   Settings,
   ShieldAlert,
-  Sparkles,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
 import {
   AiChatMessage,
-  AiProviderId,
   AiQuestionContext,
   AiSettings,
+  NativeLanguageCode,
 } from '../types/ai';
 import {
-  AI_PROVIDERS,
+  GEMINI_MODELS,
+  NATIVE_LANGUAGES,
   buildQuestionSystemPrompt,
   clearAiApiKey,
   loadAiSettings,
   saveAiSettings,
-  sendAiChatRequest,
-  testAiConnection,
+  sendGeminiChatRequest,
+  testGeminiConnection,
 } from '../utils/aiClient';
 
 export interface AiAutoPromptRequest {
@@ -47,17 +46,39 @@ interface AiTutorSidebarProps {
   questionContext: AiQuestionContext | null;
   autoPrompt?: AiAutoPromptRequest | null;
   onConsumeAutoPrompt?: () => void;
+  settingsOpenSignal?: number;
+  externalSettings?: AiSettings;
+  onSettingsChange?: (next: AiSettings) => void;
 }
 
 /**
- * Lightweight markdown formatter for bold, inline code, code blocks, and bullet lists.
+ * Authentic Google Gemini 4-point sparkle SVG with blue-violet-coral gradient.
  */
+export const GeminiSparkleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => {
+  const gradId = useId();
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#4285F4" />
+          <stop offset="50%" stopColor="#8E75FF" />
+          <stop offset="100%" stopColor="#D96570" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M12 2C12.4 7.1 16.9 11.6 22 12C16.9 12.4 12.4 16.9 12 22C11.6 16.9 7.1 12.4 2 12C7.1 11.6 11.6 7.1 12 2Z"
+        fill={`url(#${gradId})`}
+      />
+    </svg>
+  );
+};
+
 function renderInlineMarkdown(text: string): React.ReactNode[] {
   const tokens = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return tokens.map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
       return (
-        <strong key={i} className="font-bold text-[#16191F]">
+        <strong key={i} className="font-semibold text-[#1F1F1F]">
           {part.slice(2, -2)}
         </strong>
       );
@@ -66,7 +87,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="px-1 py-0.5 rounded bg-slate-200/80 text-[#0F172A] font-mono text-[11px]"
+          className="px-1.5 py-0.5 rounded bg-[#F0F4F9] text-[#0B57D0] font-mono text-[11px]"
         >
           {part.slice(1, -1)}
         </code>
@@ -76,17 +97,17 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-function renderMessageContent(content: string): React.ReactNode {
+function renderGeminiMessage(content: string): React.ReactNode {
   const segments = content.split(/(```[\s\S]*?```)/g);
   return (
-    <div className="space-y-2 text-xs sm:text-[13px] leading-relaxed text-slate-800">
+    <div className="space-y-2.5 text-[13px] leading-relaxed text-[#1F1F1F]">
       {segments.map((seg, sIdx) => {
         if (seg.startsWith('```') && seg.endsWith('```')) {
           const inner = seg.slice(3, -3).replace(/^[a-zA-Z0-9_-]+\n/, '');
           return (
             <pre
               key={sIdx}
-              className="bg-slate-900 text-slate-100 rounded-md p-2.5 overflow-x-auto font-mono text-[11px]"
+              className="bg-[#1E1F20] text-[#E3E3E3] rounded-xl p-3 overflow-x-auto font-mono text-[11px]"
             >
               <code>{inner.trim()}</code>
             </pre>
@@ -95,28 +116,43 @@ function renderMessageContent(content: string): React.ReactNode {
 
         const lines = seg.split('\n');
         return (
-          <div key={sIdx} className="space-y-1">
+          <div key={sIdx} className="space-y-1.5">
             {lines.map((line, lIdx) => {
               const trimmed = line.trim();
               if (!trimmed) return <div key={lIdx} className="h-1" />;
+
+              const headingMatch = trimmed.match(/^#{2,4}\s+(.+)$/);
+              if (headingMatch) {
+                return (
+                  <h4
+                    key={lIdx}
+                    className="pt-1.5 font-bold text-[13px] text-[#0B57D0] border-b border-[#E8EEF7] pb-0.5"
+                  >
+                    {renderInlineMarkdown(headingMatch[1])}
+                  </h4>
+                );
+              }
+
               const bulletMatch = trimmed.match(/^[-*•]\s+(.+)$/);
               if (bulletMatch) {
                 return (
-                  <div key={lIdx} className="flex items-start gap-1.5 pl-1">
-                    <span className="text-[#FF9900] font-bold mt-0.5">•</span>
+                  <div key={lIdx} className="flex items-start gap-2 pl-1">
+                    <span className="text-[#4285F4] font-bold mt-0.5">•</span>
                     <span className="flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
                   </div>
                 );
               }
+
               const numMatch = trimmed.match(/^(\d+\.)\s+(.+)$/);
               if (numMatch) {
                 return (
-                  <div key={lIdx} className="flex items-start gap-1.5 pl-1">
-                    <span className="font-bold text-[#0073BB] shrink-0">{numMatch[1]}</span>
+                  <div key={lIdx} className="flex items-start gap-2 pl-1">
+                    <span className="font-bold text-[#0B57D0] shrink-0">{numMatch[1]}</span>
                     <span className="flex-1">{renderInlineMarkdown(numMatch[2])}</span>
                   </div>
                 );
               }
+
               return <p key={lIdx}>{renderInlineMarkdown(trimmed)}</p>;
             })}
           </div>
@@ -132,6 +168,9 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
   questionContext,
   autoPrompt,
   onConsumeAutoPrompt,
+  settingsOpenSignal,
+  externalSettings,
+  onSettingsChange,
 }) => {
   const [settings, setSettings] = useState<AiSettings>(() => loadAiSettings());
   const [draftSettings, setDraftSettings] = useState<AiSettings>(() => loadAiSettings());
@@ -157,52 +196,52 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
   const lastAutoPromptIdRef = useRef<string | null>(null);
 
   const hasApiKey = Boolean(settings.apiKey.trim());
-  const providerMeta = useMemo(
-    () => AI_PROVIDERS.find((p) => p.id === draftSettings.provider) ?? AI_PROVIDERS[0],
-    [draftSettings.provider],
-  );
-  const activeProviderMeta = useMemo(
-    () => AI_PROVIDERS.find((p) => p.id === settings.provider) ?? AI_PROVIDERS[0],
-    [settings.provider],
+  const activeModelMeta = useMemo(
+    () => GEMINI_MODELS.find((m) => m.id === settings.model),
+    [settings.model],
   );
 
-  // Scroll to bottom when new messages arrive
+  // Sync when settings are changed externally (e.g. native language switcher in ScoreReport)
+  useEffect(() => {
+    if (externalSettings) {
+      setSettings(externalSettings);
+      setDraftSettings(externalSettings);
+    }
+  }, [externalSettings]);
+
+  // Open Gemini Settings panel when triggered externally (e.g. clicking Translate without API key)
+  useEffect(() => {
+    if (settingsOpenSignal && settingsOpenSignal > 0) {
+      setDraftSettings(settings);
+      setShowSettings(true);
+    }
+  }, [settingsOpenSignal, settings]);
+
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending, isOpen]);
 
-  // Reset strict unlock if switching into a new strict exam session
   useEffect(() => {
     if (!questionContext?.isStrictExam) {
       setStrictUnlocked(false);
     }
   }, [questionContext?.examCode, questionContext?.isStrictExam]);
 
-  const handleSelectProvider = (providerId: AiProviderId) => {
-    const meta = AI_PROVIDERS.find((p) => p.id === providerId) ?? AI_PROVIDERS[0];
-    setDraftSettings((prev) => ({
-      ...prev,
-      provider: providerId,
-      model: meta.defaultModel,
-    }));
-    setConnStatus(null);
-  };
-
   const handleSaveSettings = () => {
     const cleaned: AiSettings = {
-      ...draftSettings,
       apiKey: draftSettings.apiKey.trim(),
-      model: draftSettings.model.trim() || providerMeta.defaultModel,
-      customBaseUrl: draftSettings.customBaseUrl?.trim() ?? '',
+      model: draftSettings.model.trim() || 'gemini-2.5-flash',
+      nativeLanguage: draftSettings.nativeLanguage,
     };
     saveAiSettings(cleaned);
     setSettings(cleaned);
+    onSettingsChange?.(cleaned);
     setConnStatus({
       type: 'success',
-      text: 'Đã lưu cấu hình BYOK API Key vào trình duyệt!',
+      text: 'Đã lưu Gemini API Key vào trình duyệt!',
     });
     if (cleaned.apiKey) {
-      setTimeout(() => setShowSettings(false), 600);
+      setTimeout(() => setShowSettings(false), 500);
     }
   };
 
@@ -210,17 +249,18 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
     setTestingConn(true);
     setConnStatus(null);
     try {
-      const reply = await testAiConnection(draftSettings);
+      const reply = await testGeminiConnection(draftSettings);
       saveAiSettings(draftSettings);
       setSettings(draftSettings);
+      onSettingsChange?.(draftSettings);
       setConnStatus({
         type: 'success',
-        text: `Kết nối thành công! (${draftSettings.model} phản hồi: "${reply.slice(0, 40)}")`,
+        text: `Kết nối Gemini thành công! (${draftSettings.model} phản hồi: "${reply.slice(0, 30)}")`,
       });
     } catch (err) {
       setConnStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Kiểm tra kết nối thất bại.',
+        text: err instanceof Error ? err.message : 'Kiểm tra kết nối Gemini thất bại.',
       });
     } finally {
       setTestingConn(false);
@@ -231,7 +271,8 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
     const cleared = clearAiApiKey();
     setSettings(cleared);
     setDraftSettings(cleared);
-    setConnStatus({ type: 'success', text: 'Đã xóa API Key khỏi trình duyệt.' });
+    onSettingsChange?.(cleared);
+    setConnStatus({ type: 'success', text: 'Đã xóa Gemini API Key khỏi trình duyệt.' });
   };
 
   const sendMessage = async (rawPrompt: string, forceSpoilerFree?: boolean) => {
@@ -240,7 +281,7 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
 
     if (!settings.apiKey.trim()) {
       setShowSettings(true);
-      setChatError('Vui lòng nhập API Key của bạn trước khi chat với AI.');
+      setChatError('Vui lòng nhập Google Gemini API Key của bạn trước khi hỏi.');
       return;
     }
 
@@ -263,8 +304,12 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
         forceSpoilerFree === true ||
         Boolean(activeCtx?.isStrictExam && !strictUnlocked && !activeCtx.revealOfficialAnswer);
 
-      const sysPrompt = buildQuestionSystemPrompt(activeCtx, settings.language, spoilerFree);
-      const replyText = await sendAiChatRequest(
+      const sysPrompt = buildQuestionSystemPrompt(
+        activeCtx,
+        settings.nativeLanguage,
+        spoilerFree,
+      );
+      const replyText = await sendGeminiChatRequest(
         settings,
         nextHistory.slice(-10).map((m) => ({ role: m.role, content: m.content })),
         sysPrompt,
@@ -278,13 +323,12 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch (err) {
-      setChatError(err instanceof Error ? err.message : 'Có lỗi xảy ra khi gọi AI.');
+      setChatError(err instanceof Error ? err.message : 'Có lỗi xảy ra khi gọi Google Gemini.');
     } finally {
       setSending(false);
     }
   };
 
-  // Handle autoPrompt triggered from ScoreReport "Hỏi AI" button
   useEffect(() => {
     if (!autoPrompt || autoPrompt.id === lastAutoPromptIdRef.current) return;
     lastAutoPromptIdRef.current = autoPrompt.id;
@@ -314,85 +358,102 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
     attachContext && questionContext
       ? [
           {
-            label: 'Giải thích chi tiết & bẫy thi',
+            label: 'Phân tích hệ thống từng đáp án A/B/C/D',
+            desc: 'Giải thích tại sao chọn đáp án đúng và tại sao từng đáp án kia sai',
             prompt:
-              'Giải thích chi tiết tại sao đáp án đúng lại đúng, phân tích các đáp án nhiễu còn lại và nêu bẫy thi thường gặp trong câu này.',
+              'Hãy phân tích có hệ thống câu hỏi này theo 4 mục: (1) Từ khóa quyết định, (2) Tại sao đáp án đúng được chọn, (3) Giải thích rõ tại sao từng đáp án sai còn lại bị loại, (4) Bẫy thi cần nhớ.',
             spoilerFree: false,
           },
           {
-            label: 'So sánh các dịch vụ trong câu',
+            label: 'So sánh các dịch vụ AWS trong câu',
+            desc: 'Tạo bảng phân biệt nhanh để không nhầm khi đi thi',
             prompt:
-              'Hãy lập bảng hoặc gạch đầu dòng so sánh nhanh sự khác biệt giữa các dịch vụ/khái niệm AWS xuất hiện trong 4-5 đáp án của câu này.',
+              'Lập bảng hoặc gạch đầu dòng phân biệt rõ vai trò của tất cả các dịch vụ AWS xuất hiện trong các lựa chọn của câu hỏi này.',
             spoilerFree: false,
           },
           {
-            label: 'Gợi ý (không lộ đáp án)',
+            label: 'Gợi ý tư duy (không lộ đáp án)',
+            desc: 'Chỉ gợi ý từ khóa & cách tự loại trừ',
             prompt:
-              'Đừng nói đáp án đúng là chữ cái nào. Hãy cho tôi gợi ý về từ khóa quan trọng trong đề bài và cách loại trừ các phương án sai.',
+              'Không tiết lộ chữ cái đáp án đúng. Hãy gợi ý cho tôi các từ khóa quyết định trong đề và chức năng chính của từng dịch vụ để tôi tự loại trừ.',
             spoilerFree: true,
           },
           {
-            label: 'Tạo 1 câu tương tự để luyện',
+            label: 'Tạo 1 câu luyện thêm cùng chủ đề',
+            desc: 'Thực hành ngay khái niệm tương tự',
             prompt:
-              'Hãy tạo thêm 1 câu hỏi trắc nghiệm mới (4 đáp án A-D + đáp án đúng + giải thích ngắn) kiểm tra cùng khái niệm AWS của câu này.',
+              'Tạo thêm 1 câu hỏi trắc nghiệm mới chuẩn Pearson VUE (tiếng Anh, 4 lựa chọn A-D) kiểm tra cùng khái niệm AWS, kèm phần giải thích có hệ thống tại sao chọn đáp án đúng và loại từng đáp án sai.',
             spoilerFree: false,
           },
         ]
       : [
           {
             label: 'Lộ trình ôn thi CLF-C02 / AIF-C01',
+            desc: 'Checklist trọng tâm & phân bổ thời gian',
             prompt:
-              'Cho tôi checklist ôn tập trọng tâm trong 7 ngày để thi đậu AWS CLF-C02 và AIF-C01 với điểm >= 800.',
+              'Cho tôi lộ trình ôn tập trọng tâm trong 7 ngày để đạt >= 800 điểm AWS CLF-C02 và AIF-C01.',
             spoilerFree: false,
           },
           {
-            label: 'So sánh S3 vs EBS vs EFS',
+            label: 'Phân biệt S3 vs EBS vs EFS',
+            desc: 'Bảng so sánh Storage hay ra thi nhất',
             prompt:
-              'So sánh nhanh Amazon S3, Amazon EBS và Amazon EFS kèm từ khóa nhận diện trong đề thi AWS.',
+              'So sánh chi tiết Amazon S3, Amazon EBS và Amazon EFS kèm từ khóa nhận diện trong đề thi AWS.',
             spoilerFree: false,
           },
           {
-            label: 'Phân biệt GuardDuty, Inspector, Macie',
+            label: 'GuardDuty vs Inspector vs Macie',
+            desc: 'Tránh bẫy nhóm dịch vụ bảo mật AWS',
             prompt:
-              'Phân biệt nhanh Amazon GuardDuty, Amazon Inspector, Amazon Macie, AWS WAF và AWS Shield kèm mẹo nhớ khi đi thi.',
+              'Phân biệt có hệ thống Amazon GuardDuty, Amazon Inspector, Amazon Macie, AWS Security Hub và AWS WAF kèm ví dụ tình huống dễ nhầm.',
             spoilerFree: false,
           },
         ];
 
   return (
     <>
-      {/* Floating Toggle Button (when closed) */}
+      {/* Floating Google Gemini Pill Toggle (when closed) */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => onToggleOpen(true)}
-          aria-label="Mở Trợ lý AI BYOK"
-          className="no-print fixed bottom-16 right-5 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#232F3E] hover:bg-[#161E27] text-white shadow-lg border-2 border-[#FF9900] text-xs sm:text-sm font-bold transition hover:scale-[1.02] cursor-pointer"
+          aria-label="Mở Gemini AI Tutor"
+          className="no-print fixed bottom-16 right-5 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white hover:bg-[#F8FAFD] text-[#1F1F1F] shadow-lg border border-slate-200 text-xs sm:text-sm font-semibold transition hover:shadow-xl hover:scale-[1.02] cursor-pointer"
         >
-          <Sparkles className="w-4 h-4 text-[#FF9900]" />
-          <span>Hỏi AI Tutor</span>
+          <GeminiSparkleIcon className="w-5 h-5" />
+          <span className="bg-gradient-to-r from-[#4285F4] via-[#8E75FF] to-[#D96570] bg-clip-text text-transparent font-bold">
+            Gemini
+          </span>
+          <span className="text-xs text-slate-600 font-medium hidden sm:inline">AWS Tutor</span>
           <span
-            className={`w-2 h-2 rounded-full ${hasApiKey ? 'bg-emerald-400' : 'bg-amber-400'}`}
-            title={hasApiKey ? 'Đã kết nối BYOK API Key' : 'Chưa nhập API Key'}
+            className={`w-2 h-2 rounded-full ${hasApiKey ? 'bg-emerald-500' : 'bg-amber-400'}`}
+            title={hasApiKey ? 'Gemini API Key đã sẵn sàng' : 'Chưa nhập Gemini API Key'}
           />
         </button>
       )}
 
-      {/* Collapsible Right Sidebar */}
+      {/* Google Gemini Slide-Over Sidebar */}
       {isOpen && (
-        <aside className="no-print fixed top-0 right-0 h-full w-full sm:w-[440px] z-50 bg-white shadow-2xl border-l border-slate-300 flex flex-col">
-          {/* Header */}
-          <div className="bg-[#232F3E] text-white px-4 py-3 flex items-center justify-between border-b-2 border-[#FF9900] shrink-0">
+        <aside className="no-print fixed top-0 right-0 h-full w-full sm:w-[460px] z-50 bg-white shadow-2xl border-l border-slate-200 flex flex-col">
+          {/* Clean Light Gemini Top Bar */}
+          <div className="bg-white px-4 py-3 flex items-center justify-between border-b border-slate-200 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#161E27] border border-slate-600 flex items-center justify-center shrink-0">
-                <Bot className="w-4 h-4 text-[#FF9900]" />
+              <div className="w-8 h-8 rounded-full bg-[#F0F4F9] flex items-center justify-center shrink-0">
+                <GeminiSparkleIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold truncate">AWS AI Study Tutor (BYOK)</div>
-                <div className="text-[11px] text-slate-300 truncate">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-base font-semibold tracking-tight text-[#1F1F1F]">
+                    Gemini
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-[#F0F4F9] text-[#444746] text-[10px] font-semibold">
+                    AWS Tutor
+                  </span>
+                </div>
+                <div className="text-[11px] text-[#5E5E5E] truncate">
                   {hasApiKey
-                    ? `${activeProviderMeta.name.split(' ')[0]} · ${settings.model}`
-                    : 'Chưa cấu hình API Key'}
+                    ? activeModelMeta?.label ?? settings.model
+                    : 'Chưa kết nối Gemini API Key'}
                 </div>
               </div>
             </div>
@@ -404,11 +465,11 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                   setDraftSettings(settings);
                   setShowSettings((v) => !v);
                 }}
-                title="Cài đặt BYOK API Key"
-                className={`p-1.5 rounded transition cursor-pointer ${
+                title="Cài đặt Gemini API Key"
+                className={`p-2 rounded-full transition cursor-pointer ${
                   showSettings
-                    ? 'bg-[#FF9900] text-[#16191F]'
-                    : 'text-slate-300 hover:bg-slate-700 hover:text-white'
+                    ? 'bg-[#E8F0FE] text-[#0B57D0]'
+                    : 'text-[#444746] hover:bg-[#F0F4F9]'
                 }`}
               >
                 <Settings className="w-4 h-4" />
@@ -420,8 +481,8 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                     setMessages([]);
                     setChatError(null);
                   }}
-                  title="Xóa đoạn chat hiện tại"
-                  className="p-1.5 rounded text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
+                  title="Cuộc trò chuyện mới"
+                  className="p-2 rounded-full text-[#444746] hover:bg-[#F0F4F9] cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -429,59 +490,42 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
               <button
                 type="button"
                 onClick={() => onToggleOpen(false)}
-                title="Thu gọn sidebar"
-                className="p-1.5 rounded text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
+                title="Đóng Gemini"
+                className="p-2 rounded-full text-[#444746] hover:bg-[#F0F4F9] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {/* BYOK API Key Settings Panel */}
+          {/* Gemini BYOK Settings Panel */}
           {showSettings ? (
-            <div className="flex-1 overflow-y-auto exam-scroll p-4 space-y-4 bg-slate-50">
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-xs text-slate-700 leading-relaxed flex items-start gap-2">
-                <KeyRound className="w-4 h-4 text-[#0073BB] shrink-0 mt-0.5" />
+            <div className="flex-1 overflow-y-auto exam-scroll p-5 space-y-4 bg-[#F8FAFD]">
+              <div className="bg-[#E8F0FE] border border-[#D2E3FC] rounded-2xl p-3.5 text-xs text-[#1F1F1F] leading-relaxed flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 text-[#0B57D0] shrink-0 mt-0.5" />
                 <div>
-                  <strong>BYOK (Bring Your Own Key):</strong> API Key của bạn chỉ được lưu trong{' '}
-                  <code>localStorage</code> của trình duyệt và gọi trực tiếp tới AI Provider — không
-                  đi qua máy chủ trung gian.
+                  <strong>Google Gemini BYOK:</strong> Dán Gemini API Key của riêng bạn (có gói miễn
+                  phí trên Google AI Studio). Key chỉ lưu trong <code>localStorage</code> trình
+                  duyệt và gọi trực tiếp tới Google Gemini API.
                 </div>
               </div>
 
-              <div className="space-y-3 bg-white border border-slate-200 rounded-lg p-4">
+              <div className="space-y-4 bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    1. Chọn Nhà Cung Cấp AI
-                  </label>
-                  <select
-                    value={draftSettings.provider}
-                    onChange={(e) => handleSelectProvider(e.target.value as AiProviderId)}
-                    className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
-                  >
-                    {AI_PROVIDERS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} {p.badge ? `— ${p.badge}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {providerMeta.helpUrl && (
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-bold text-[#1F1F1F]">
+                      1. Google Gemini API Key
+                    </label>
                     <a
-                      href={providerMeta.helpUrl}
+                      href="https://aistudio.google.com/apikey"
                       target="_blank"
                       rel="noreferrer"
-                      className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#0073BB] hover:underline"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B57D0] hover:underline"
                     >
-                      <span>Lấy API Key từ {providerMeta.name}</span>
+                      <span>Lấy key miễn phí tại AI Studio</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    2. Nhập API Key
-                  </label>
+                  </div>
                   <div className="relative">
                     <input
                       type={showApiKey ? 'text' : 'password'}
@@ -489,97 +533,80 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                       onChange={(e) =>
                         setDraftSettings((p) => ({ ...p, apiKey: e.target.value }))
                       }
-                      placeholder={providerMeta.keyPlaceholder}
-                      className="w-full pl-3 pr-9 py-2 text-xs sm:text-sm font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
+                      placeholder="AIzaSy..."
+                      className="w-full pl-3.5 pr-10 py-2.5 text-xs sm:text-sm font-mono bg-[#F0F4F9] border border-transparent focus:bg-white focus:border-[#4285F4] rounded-xl focus:outline-none transition"
                     />
                     <button
                       type="button"
                       onClick={() => setShowApiKey((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer"
                     >
                       {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
 
-                {draftSettings.provider === 'custom' && (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Base URL (OpenAI-Compatible)
-                    </label>
-                    <input
-                      type="url"
-                      value={draftSettings.customBaseUrl ?? ''}
-                      onChange={(e) =>
-                        setDraftSettings((p) => ({ ...p, customBaseUrl: e.target.value }))
-                      }
-                      placeholder="https://api.example.com/v1"
-                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
-                    />
-                  </div>
-                )}
-
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">3. Model</label>
-                  {providerMeta.models.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mb-2">
-                      {providerMeta.models.map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setDraftSettings((p) => ({ ...p, model: m }))}
-                          className={`px-2.5 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
-                            draftSettings.model === m
-                              ? 'bg-[#232F3E] text-white border-[#232F3E]'
-                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1.5">
+                    2. Chọn Model Gemini
+                  </label>
+                  <div className="space-y-1.5 mb-2">
+                    {GEMINI_MODELS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setDraftSettings((p) => ({ ...p, model: m.id }))}
+                        className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between text-xs transition cursor-pointer ${
+                          draftSettings.model === m.id
+                            ? 'bg-[#E8F0FE] border-[#4285F4] text-[#0B57D0] font-bold'
+                            : 'bg-[#F8FAFD] border-slate-200 text-[#1F1F1F] hover:bg-[#F0F4F9]'
+                        }`}
+                      >
+                        <span>{m.label}</span>
+                        {m.badge && (
+                          <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">
+                            {m.badge}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
                   <input
                     type="text"
                     value={draftSettings.model}
                     onChange={(e) =>
                       setDraftSettings((p) => ({ ...p, model: e.target.value }))
                     }
-                    placeholder="Nhập tên model..."
-                    className="w-full px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-md"
+                    placeholder="Hoặc nhập mã model Gemini khác..."
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-[#F0F4F9] border border-slate-200 rounded-lg"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ngôn ngữ AI trả lời
+                  <label className="block text-xs font-bold text-[#1F1F1F] mb-1.5">
+                    3. Ngôn ngữ bản ngữ của thí sinh (Dịch &amp; Giải thích)
                   </label>
-                  <div className="flex gap-2">
-                    {[
-                      { id: 'vi' as const, label: 'Tiếng Việt' },
-                      { id: 'en' as const, label: 'English' },
-                    ].map((lang) => (
-                      <button
-                        key={lang.id}
-                        type="button"
-                        onClick={() =>
-                          setDraftSettings((p) => ({ ...p, language: lang.id }))
-                        }
-                        className={`flex-1 py-1.5 rounded border text-xs font-semibold cursor-pointer ${
-                          draftSettings.language === lang.id
-                            ? 'bg-[#0073BB] text-white border-[#0073BB]'
-                            : 'bg-white text-slate-700 border-slate-300'
-                        }`}
-                      >
-                        {lang.label}
-                      </button>
+                  <select
+                    value={draftSettings.nativeLanguage}
+                    onChange={(e) =>
+                      setDraftSettings((p) => ({
+                        ...p,
+                        nativeLanguage: e.target.value as NativeLanguageCode,
+                      }))
+                    }
+                    className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F0F4F9] border border-slate-200 rounded-xl focus:outline-none focus:border-[#4285F4]"
+                  >
+                    {NATIVE_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        {lang.name} ({lang.englishName})
+                      </option>
                     ))}
-                  </div>
+                  </select>
                 </div>
 
                 {connStatus && (
                   <div
-                    className={`rounded-md p-2.5 text-xs flex items-start gap-2 ${
+                    className={`rounded-xl p-3 text-xs flex items-start gap-2 ${
                       connStatus.type === 'success'
                         ? 'bg-emerald-50 border border-emerald-200 text-emerald-900'
                         : 'bg-rose-50 border border-rose-200 text-rose-900'
@@ -599,7 +626,7 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                     type="button"
                     disabled={testingConn || !draftSettings.apiKey.trim()}
                     onClick={handleTestConnection}
-                    className="px-3.5 py-2 rounded-md border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-full border border-slate-300 bg-white hover:bg-[#F0F4F9] disabled:opacity-50 text-xs font-semibold text-[#1F1F1F] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     {testingConn && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                     <span>Test Kết Nối</span>
@@ -607,15 +634,15 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                   <button
                     type="button"
                     onClick={handleSaveSettings}
-                    className="flex-1 px-4 py-2 rounded-md bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs font-extrabold cursor-pointer"
+                    className="flex-1 px-4 py-2 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-bold cursor-pointer"
                   >
-                    Lưu &amp; Bắt Đầu Chat
+                    Lưu &amp; Bắt đầu
                   </button>
                   {draftSettings.apiKey && (
                     <button
                       type="button"
                       onClick={handleClearKey}
-                      className="px-3 py-2 rounded-md border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
+                      className="px-3 py-2 rounded-full border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
                     >
                       Xóa Key
                     </button>
@@ -627,23 +654,23 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowSettings(false)}
-                  className="w-full py-2 text-xs font-bold text-[#0073BB] hover:underline cursor-pointer"
+                  className="w-full py-2 text-xs font-semibold text-[#0B57D0] hover:underline cursor-pointer"
                 >
-                  ← Quay lại khung chat AI
+                  ← Quay lại giao diện Gemini Chat
                 </button>
               )}
             </div>
           ) : (
             <>
-              {/* Attached Question Context Banner */}
+              {/* Attached Question Context Strip */}
               {questionContext && (
-                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
+                <div className="px-4 py-2.5 bg-[#F8FAFD] border-b border-slate-200 space-y-2 shrink-0">
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="inline-block px-1.5 py-0.5 rounded bg-[#232F3E] text-white font-mono text-[10px] font-bold mr-1.5">
+                      <span className="inline-block px-2 py-0.5 rounded-full bg-[#E8F0FE] text-[#0B57D0] font-mono text-[10px] font-bold mr-1.5">
                         {questionContext.examCode}
                       </span>
-                      <span className="text-xs font-bold text-[#16191F]">
+                      <span className="text-xs font-bold text-[#1F1F1F]">
                         Question {questionContext.question.number}
                       </span>
                       <span className="text-[11px] text-slate-500 ml-1.5 truncate">
@@ -655,39 +682,38 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                         type="checkbox"
                         checked={attachContext}
                         onChange={(e) => setAttachContext(e.target.checked)}
-                        className="accent-[#0073BB]"
+                        className="accent-[#0B57D0]"
                       />
-                      <span>Đính kèm câu này</span>
+                      <span>Đính kèm</span>
                     </label>
                   </div>
 
-                  {/* Strict Exam Integrity Guard */}
                   {attachContext &&
                     questionContext.isStrictExam &&
                     !questionContext.revealOfficialAnswer && (
                       <div
-                        className={`rounded border px-2.5 py-2 text-[11px] flex items-center justify-between gap-2 ${
+                        className={`rounded-xl border px-3 py-2 text-[11px] flex items-center justify-between gap-2 ${
                           strictUnlocked
                             ? 'bg-amber-50 border-amber-200 text-amber-900'
-                            : 'bg-blue-50 border-blue-200 text-blue-950'
+                            : 'bg-[#E8F0FE] border-[#D2E3FC] text-[#1F1F1F]'
                         }`}
                       >
                         <div className="flex items-center gap-1.5">
                           {strictUnlocked ? (
                             <Unlock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                           ) : (
-                            <Lock className="w-3.5 h-3.5 text-[#0073BB] shrink-0" />
+                            <Lock className="w-3.5 h-3.5 text-[#0B57D0] shrink-0" />
                           )}
                           <span>
                             {strictUnlocked
-                              ? 'Đã mở khóa hỏi đáp tự do (vẫn ẩn đáp án gốc của đề).'
-                              : 'Strict Exam Mode: AI chỉ gợi ý khái niệm, không làm lộ đáp án.'}
+                              ? 'Đã mở khóa thảo luận tự do (vẫn bảo mật đáp án gốc).'
+                              : 'Strict Exam Mode: Gemini chỉ gợi ý khái niệm, không lộ đáp án.'}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setStrictUnlocked((v) => !v)}
-                          className="font-bold text-[#0073BB] hover:underline shrink-0 cursor-pointer"
+                          className="font-bold text-[#0B57D0] hover:underline shrink-0 cursor-pointer"
                         >
                           {strictUnlocked ? 'Khóa lại' : 'Mở khóa'}
                         </button>
@@ -696,90 +722,107 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                 </div>
               )}
 
-              {/* Quick Prompt Chips */}
-              <div className="px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap gap-1.5 shrink-0">
-                {quickChips.map((chip) => (
-                  <button
-                    key={chip.label}
-                    type="button"
-                    disabled={sending}
-                    onClick={() => sendMessage(chip.prompt, chip.spoilerFree)}
-                    className="px-2.5 py-1 rounded-full border border-slate-300 bg-slate-50 hover:bg-amber-50 hover:border-[#FF9900] text-[11px] font-semibold text-slate-700 transition cursor-pointer disabled:opacity-50"
-                  >
-                    {chip.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Chat Messages Feed */}
-              <div className="flex-1 overflow-y-auto exam-scroll p-4 space-y-3 bg-[#F8FAFC]">
+              {/* Chat Feed */}
+              <div className="flex-1 overflow-y-auto exam-scroll p-4 space-y-5 bg-white">
                 {messages.length === 0 ? (
-                  <div className="text-center py-8 px-4 space-y-2.5">
-                    <div className="w-11 h-11 rounded-full bg-amber-100 text-[#C45500] flex items-center justify-center mx-auto">
-                      <Sparkles className="w-5 h-5" />
+                  <div className="py-4 space-y-5">
+                    <div className="space-y-1.5 px-1">
+                      <h3 className="text-2xl font-semibold tracking-tight bg-gradient-to-r from-[#4285F4] via-[#8E75FF] to-[#D96570] bg-clip-text text-transparent">
+                        Xin chào, tôi là Gemini
+                      </h3>
+                      <p className="text-xs sm:text-sm text-[#5E5E5E] leading-relaxed">
+                        {questionContext
+                          ? `Tôi đã đọc Question ${questionContext.question.number} (${questionContext.examCode}). Chọn một gợi ý bên dưới để xem phân tích hệ thống từng đáp án A/B/C/D.`
+                          : 'Trợ lý luyện thi AWS của riêng bạn. Hãy chọn gợi ý nhanh hoặc đặt câu hỏi bất kỳ bên dưới.'}
+                      </p>
                     </div>
-                    <h3 className="text-sm font-bold text-[#16191F]">
-                      Sẵn sàng giải đáp mọi thắc mắc AWS!
-                    </h3>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      {questionContext
-                        ? `Tôi đã đọc sẵn Question ${questionContext.question.number} (${questionContext.examCode}). Bạn có thể bấm các nút gợi ý nhanh ở trên hoặc gõ câu hỏi bất kỳ bên dưới.`
-                        : 'Hãy chọn các chủ đề gợi ý nhanh ở trên hoặc hỏi bất kỳ khái niệm/dịch vụ AWS nào bạn muốn ôn tập.'}
-                    </p>
+
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {quickChips.map((chip) => (
+                        <button
+                          key={chip.label}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => sendMessage(chip.prompt, chip.spoilerFree)}
+                          className="text-left p-3.5 rounded-2xl bg-[#F0F4F9] hover:bg-[#E2E7F0] transition cursor-pointer disabled:opacity-50"
+                        >
+                          <div className="text-xs sm:text-[13px] font-semibold text-[#1F1F1F]">
+                            {chip.label}
+                          </div>
+                          <div className="text-[11px] text-[#5E5E5E] mt-0.5">{chip.desc}</div>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 ) : (
-                  messages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col ${
-                        msg.role === 'user' ? 'items-end' : 'items-start'
-                      }`}
-                    >
-                      <div
-                        className={`max-w-[92%] rounded-lg px-3.5 py-2.5 shadow-2xs ${
-                          msg.role === 'user'
-                            ? 'bg-[#232F3E] text-white text-xs sm:text-[13px]'
-                            : 'bg-white border border-slate-200'
-                        }`}
-                      >
-                        {msg.role === 'user' ? (
-                          <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                        ) : (
-                          renderMessageContent(msg.content)
-                        )}
-                      </div>
-                      {msg.role === 'assistant' && (
+                  <>
+                    {/* Compact horizontal prompt pills when conversation is active */}
+                    <div className="flex flex-wrap gap-1.5 pb-1">
+                      {quickChips.slice(0, 3).map((chip) => (
                         <button
+                          key={chip.label}
                           type="button"
-                          onClick={() => handleCopyMessage(msg)}
-                          className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
+                          disabled={sending}
+                          onClick={() => sendMessage(chip.prompt, chip.spoilerFree)}
+                          className="px-3 py-1 rounded-full bg-[#F0F4F9] hover:bg-[#E2E7F0] text-[11px] font-medium text-[#1F1F1F] transition cursor-pointer disabled:opacity-50"
                         >
-                          {copiedId === msg.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-600" />
-                              <span className="text-emerald-700">Đã copy</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
+                          {chip.label}
                         </button>
-                      )}
+                      ))}
                     </div>
-                  ))
+
+                    {messages.map((msg) =>
+                      msg.role === 'user' ? (
+                        <div key={msg.id} className="flex justify-end">
+                          <div className="max-w-[88%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-[#E8F0FE] text-[#1F1F1F] text-xs sm:text-[13px] leading-relaxed">
+                            <p className="whitespace-pre-wrap">{msg.content}</p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div key={msg.id} className="flex items-start gap-3">
+                          <div className="w-7 h-7 rounded-full bg-[#F0F4F9] flex items-center justify-center shrink-0 mt-0.5">
+                            <GeminiSparkleIcon className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            {renderGeminiMessage(msg.content)}
+                            <button
+                              type="button"
+                              onClick={() => handleCopyMessage(msg)}
+                              className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[#5E5E5E] hover:text-[#1F1F1F] cursor-pointer"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span className="text-emerald-700">Đã copy</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      ),
+                    )}
+                  </>
                 )}
 
                 {sending && (
-                  <div className="flex items-center gap-2 text-xs text-slate-500 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5 w-fit">
-                    <Loader2 className="w-4 h-4 text-[#FF9900] animate-spin" />
-                    <span>Đang phân tích câu hỏi...</span>
+                  <div className="flex items-center gap-3 py-1">
+                    <div className="w-7 h-7 rounded-full bg-[#F0F4F9] flex items-center justify-center shrink-0">
+                      <GeminiSparkleIcon className="w-4 h-4 animate-pulse" />
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-[#5E5E5E]">
+                      <Loader2 className="w-3.5 h-3.5 text-[#4285F4] animate-spin" />
+                      <span>Gemini đang phân tích câu hỏi...</span>
+                    </div>
                   </div>
                 )}
 
                 {chatError && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-800 flex items-start gap-2">
+                  <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-800 flex items-start gap-2">
                     <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <div>{chatError}</div>
@@ -788,7 +831,7 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                         onClick={() => setShowSettings(true)}
                         className="font-bold underline cursor-pointer"
                       >
-                        Mở Cài đặt API Key
+                        Mở Cài đặt Gemini API Key
                       </button>
                     </div>
                   </div>
@@ -797,15 +840,15 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                 <div ref={feedEndRef} />
               </div>
 
-              {/* Input Composer */}
+              {/* Gemini Pill Input Composer */}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void sendMessage(inputText);
                 }}
-                className="p-3 border-t border-slate-200 bg-white shrink-0 space-y-2"
+                className="p-3 bg-white border-t border-slate-100 shrink-0"
               >
-                <div className="flex items-end gap-2">
+                <div className="flex items-end gap-2 bg-[#F0F4F9] focus-within:bg-white focus-within:ring-2 focus-within:ring-[#4285F4] rounded-3xl px-4 py-2 transition border border-transparent">
                   <textarea
                     rows={2}
                     value={inputText}
@@ -818,15 +861,16 @@ export const AiTutorSidebar: React.FC<AiTutorSidebarProps> = ({
                     }}
                     placeholder={
                       hasApiKey
-                        ? 'Hỏi AI về câu này hoặc khái niệm AWS... (Enter để gửi)'
-                        : 'Nhập API Key trong Cài đặt (⚙) để bắt đầu...'
+                        ? 'Hỏi Gemini về câu này hoặc khái niệm AWS...'
+                        : 'Nhập Gemini API Key trong Cài đặt (⚙) để bắt đầu...'
                     }
-                    className="flex-1 px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg resize-none focus:outline-none focus:ring-2 focus:ring-[#0073BB]"
+                    className="flex-1 bg-transparent text-xs sm:text-sm text-[#1F1F1F] placeholder-[#5E5E5E] resize-none focus:outline-none py-1"
                   />
                   <button
                     type="submit"
                     disabled={sending || !inputText.trim()}
-                    className="h-10 px-3.5 rounded-lg bg-[#FF9900] hover:bg-[#EC7211] disabled:opacity-40 text-[#16191F] font-bold inline-flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Gửi cho Gemini"
+                    className="w-9 h-9 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] disabled:bg-slate-300 text-white inline-flex items-center justify-center cursor-pointer shrink-0 transition"
                   >
                     <Send className="w-4 h-4" />
                   </button>

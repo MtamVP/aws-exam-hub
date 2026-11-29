@@ -1,13 +1,11 @@
 import { ExamQuestion, UserAnswer } from './exam';
 
-export type AiProviderId = 'gemini' | 'openai' | 'openrouter' | 'groq' | 'custom';
+export type NativeLanguageCode = 'vi' | 'ja' | 'ko' | 'zh' | 'es' | 'fr';
 
 export interface AiSettings {
-  provider: AiProviderId;
   apiKey: string;
   model: string;
-  customBaseUrl?: string;
-  language: 'vi' | 'en';
+  nativeLanguage: NativeLanguageCode;
 }
 
 export interface AiChatMessage {
@@ -24,4 +22,22 @@ export interface AiQuestionContext {
   userAnswer?: UserAnswer;
   isStrictExam: boolean;
   revealOfficialAnswer: boolean;
+}
+
+export interface OptionBreakdownItem {
+  isCorrect: boolean;
+  reason: string;
+}
+
+export interface BilingualQuestionTranslation {
+  language: NativeLanguageCode;
+  translatedPrompt: string;
+  translatedCaseStudy?: string;
+  translatedOptions: Record<string, string>;
+  translatedMatchingPrompts?: Record<string, string>;
+  keyClues: string[];
+  whyCorrect: string;
+  optionBreakdowns: Record<string, OptionBreakdownItem>;
+  examTrap: string;
+  generatedAt: string;
 }

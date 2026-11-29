@@ -1,28 +1,50 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Bookmark,
   Check,
   CheckCircle2,
+  Columns2,
   Copy,
   Flag,
+  Languages,
+  Loader2,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
-  Sparkles,
+  Square,
   Target,
   XCircle,
 } from 'lucide-react';
+import {
+  AiSettings,
+  BilingualQuestionTranslation,
+  NativeLanguageCode,
+} from '../types/ai';
 import { Exam, ExamAttempt, ExamQuestion, UserAnswer } from '../types/exam';
+import {
+  NATIVE_LANGUAGES,
+  getTranslationCacheKey,
+  loadTranslationsCache,
+  saveAiSettings,
+  saveTranslationToCache,
+  translateAndExplainQuestion,
+} from '../utils/aiClient';
 import {
   formatAnswerSummary,
   formatCorrectAnswer,
   formatDuration,
 } from '../utils/scoring';
+import { GeminiSparkleIcon } from './AiTutorSidebar';
 
 interface ScoreReportProps {
   exam: Exam;
   attempt: ExamAttempt;
+  aiSettings: AiSettings;
+  onUpdateAiSettings: (next: AiSettings) => void;
+  onOpenGeminiSettings: () => void;
   isBookmarked: (examId: string, qNum: number) => boolean;
   onToggleBookmark: (examId: string, qNum: number) => void;
   onBackToDashboard: () => void;
@@ -34,6 +56,9 @@ interface ScoreReportProps {
 export const ScoreReport: React.FC<ScoreReportProps> = ({
   exam,
   attempt,
+  aiSettings,
+  onUpdateAiSettings,
+  onOpenGeminiSettings,
   isBookmarked,
   onToggleBookmark,
   onBackToDashboard,
@@ -47,6 +72,59 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
   const [domainFilter, setDomainFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [copiedQNum, setCopiedQNum] = useState<number | null>(null);
+
+  // Bilingual 2-pane review state
+  const [bilingualView, setBilingualView] = useState(true);
+  const [translations, setTranslations] = useState<
+    Record<string, BilingualQuestionTranslation>
+  >(() => loadTranslationsCache());
+  const [translatingKey, setTranslatingKey] = useState<string | null>(null);
+  const [translateErrors, setTranslateErrors] = useState<Record<string, string>>({});
+
+  const nativeLang = aiSettings.nativeLanguage;
+  const nativeLangMeta =
+    NATIVE_LANGUAGES.find((l) => l.code === nativeLang) ?? NATIVE_LANGUAGES[0];
+
+  const handleChangeNativeLang = (lang: NativeLanguageCode) => {
+    const updated: AiSettings = { ...aiSettings, nativeLanguage: lang };
+    saveAiSettings(updated);
+    onUpdateAiSettings(updated);
+  };
+
+  const handleTranslateQuestion = async (q: ExamQuestion) => {
+    const cacheKey = getTranslationCacheKey(exam.id, q.number, nativeLang);
+    if (!aiSettings.apiKey.trim()) {
+      onOpenGeminiSettings();
+      return;
+    }
+
+    setTranslatingKey(cacheKey);
+    setTranslateErrors((prev) => {
+      const copy = { ...prev };
+      delete copy[cacheKey];
+      return copy;
+    });
+
+    try {
+      const result = await translateAndExplainQuestion(
+        aiSettings,
+        exam.code,
+        exam.title,
+        q,
+        nativeLang,
+      );
+      saveTranslationToCache(cacheKey, result);
+      setTranslations((prev) => ({ ...prev, [cacheKey]: result }));
+    } catch (err) {
+      setTranslateErrors((prev) => ({
+        ...prev,
+        [cacheKey]:
+          err instanceof Error ? err.message : 'Không thể dịch câu hỏi với Gemini.',
+      }));
+    } finally {
+      setTranslatingKey(null);
+    }
+  };
 
   const handleCopyQuestionMarkdown = async (q: ExamQuestion) => {
     const opts = q.options.map((o) => `- **${o.id}.** ${o.text}`).join('\n');
@@ -106,7 +184,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
     <div className="min-h-screen bg-[#F2F3F3] flex flex-col">
       {/* Top Bar */}
       <header className="bg-[#232F3E] text-white border-b-4 border-[#FF9900] no-print">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -157,7 +235,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
         </div>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
         {/* Official Score Card */}
         <section className="bg-white rounded-lg border border-slate-200 shadow-xs overflow-hidden">
           <div
@@ -208,7 +286,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     Thời gian làm bài: <strong>{formatDuration(attempt.timeUsedSeconds)}</strong>
                   </div>
                   <div>
-                    Chế độ: <strong>{attempt.mode === 'exam' ? 'Strict Exam' : 'Practice'}</strong>
+                    Chế độ: <strong>{attempt.mode}</strong>
                   </div>
                 </div>
               </div>
@@ -349,13 +427,107 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
           </div>
         </section>
 
-        {/* Detailed Question-by-Question Review */}
+        {/* Detailed Question-by-Question Review (2-Pane Bilingual Option) */}
         <section className="space-y-4">
           <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-xs space-y-3 no-print">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-[#16191F]">
-                Đáp Án &amp; Giải Thích Chi Tiết ({reviewedQuestions.length} câu)
-              </h2>
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#16191F]">
+                  Xem Lại Đáp Án &amp; Phân Tích Hệ Thống ({reviewedQuestions.length} câu)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Màn hình trái giữ nguyên <strong>Tiếng Anh chuẩn thi thật</strong> · Màn hình phải
+                  dịch sang <strong>{nativeLangMeta.name}</strong> &amp; phân tích tại sao chọn /
+                  loại từng đáp án.
+                </p>
+              </div>
+
+              {/* Bilingual Layout & Native Language Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setBilingualView(true)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition ${
+                      bilingualView
+                        ? 'bg-[#232F3E] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Columns2 className="w-3.5 h-3.5" />
+                    <span>2 màn hình (EN | {nativeLang.toUpperCase()})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBilingualView(false)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition ${
+                      !bilingualView
+                        ? 'bg-[#232F3E] text-white shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    <span>1 màn hình (EN)</span>
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 border border-slate-300 rounded-md px-2.5 py-1 bg-white">
+                  <Languages className="w-3.5 h-3.5 text-[#0B57D0]" />
+                  <select
+                    value={nativeLang}
+                    onChange={(e) =>
+                      handleChangeNativeLang(e.target.value as NativeLanguageCode)
+                    }
+                    title="Chọn ngôn ngữ bản ngữ để dịch"
+                    className="text-xs font-semibold text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+                  >
+                    {NATIVE_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'incorrect', label: `Câu sai (${missedNumbers.length})` },
+                  {
+                    id: 'correct',
+                    label: `Câu đúng (${attempt.totalCorrect})`,
+                  },
+                  { id: 'flagged', label: `Flagged (${attempt.flagged.length})` },
+                  { id: 'scored', label: 'Chỉ Scored' },
+                  { id: 'unscored', label: 'Chỉ Unscored' },
+                ].map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() =>
+                      setFilterType(
+                        pill.id as
+                          | 'all'
+                          | 'incorrect'
+                          | 'correct'
+                          | 'flagged'
+                          | 'scored'
+                          | 'unscored',
+                      )
+                    }
+                    className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                      filterType === pill.id
+                        ? 'bg-[#232F3E] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative">
@@ -383,49 +555,16 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                 </select>
               </div>
             </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {[
-                { id: 'all', label: 'Tất cả' },
-                { id: 'incorrect', label: `Câu sai (${missedNumbers.length})` },
-                {
-                  id: 'correct',
-                  label: `Câu đúng (${attempt.totalCorrect})`,
-                },
-                { id: 'flagged', label: `Flagged (${attempt.flagged.length})` },
-                { id: 'scored', label: 'Chỉ Scored' },
-                { id: 'unscored', label: 'Chỉ Unscored' },
-              ].map((pill) => (
-                <button
-                  key={pill.id}
-                  type="button"
-                  onClick={() =>
-                    setFilterType(
-                      pill.id as
-                        | 'all'
-                        | 'incorrect'
-                        | 'correct'
-                        | 'flagged'
-                        | 'scored'
-                        | 'unscored',
-                    )
-                  }
-                  className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
-                    filterType === pill.id
-                      ? 'bg-[#232F3E] text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {pill.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           {reviewedQuestions.map((q) => {
             const isCorrect = Boolean(attempt.questionResults[q.number]);
             const userAns = attempt.answers[q.number];
             const isFlagged = attempt.flagged.includes(q.number);
+            const cacheKey = getTranslationCacheKey(exam.id, q.number, nativeLang);
+            const cachedTranslation = translations[cacheKey];
+            const isTranslating = translatingKey === cacheKey;
+            const translateErr = translateErrors[cacheKey];
 
             return (
               <article
@@ -434,9 +573,12 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                   isCorrect ? 'border-slate-200' : 'border-rose-300'
                 }`}
               >
+                {/* Question Card Header */}
                 <div
                   className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
-                    isCorrect ? 'bg-emerald-50/60 border-emerald-100' : 'bg-rose-50/70 border-rose-200'
+                    isCorrect
+                      ? 'bg-emerald-50/60 border-emerald-100'
+                      : 'bg-rose-50/70 border-rose-200'
                   }`}
                 >
                   <div className="flex flex-wrap items-center gap-2">
@@ -481,11 +623,6 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(exam.id, q.number)}
-                      title={
-                        isBookmarked(exam.id, q.number)
-                          ? 'Bỏ lưu khỏi Sổ tay'
-                          : 'Lưu câu hỏi vào Sổ tay'
-                      }
                       className={`no-print inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${
                         isBookmarked(exam.id, q.number)
                           ? 'bg-blue-100 border-[#0073BB] text-[#005B96]'
@@ -502,7 +639,6 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     <button
                       type="button"
                       onClick={() => handleCopyQuestionMarkdown(q)}
-                      title="Copy câu hỏi & giải thích dạng Markdown để chia sẻ"
                       className="no-print inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 text-[11px] font-semibold cursor-pointer"
                     >
                       {copiedQNum === q.number ? (
@@ -521,100 +657,291 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                       <button
                         type="button"
                         onClick={() => onAskAiQuestion(q, userAns)}
-                        title="Hỏi Trợ lý AI phân tích chi tiết câu này"
-                        className="no-print inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#232F3E] hover:bg-[#161E27] text-white text-[11px] font-bold cursor-pointer"
+                        title="Hỏi Google Gemini phân tích sâu câu này"
+                        className="no-print inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white hover:bg-[#F0F4F9] border border-slate-300 text-[#1F1F1F] text-[11px] font-bold cursor-pointer"
                       >
-                        <Sparkles className="w-3 h-3 text-[#FF9900]" />
-                        <span>Hỏi AI</span>
+                        <GeminiSparkleIcon className="w-3.5 h-3.5" />
+                        <span>Hỏi Gemini</span>
                       </button>
                     )}
                   </div>
                 </div>
 
-                <div className="p-5 space-y-3">
-                  {q.caseStudy && (
-                    <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700">
-                      <strong>{q.caseStudy.title}:</strong> {q.caseStudy.content}
-                    </div>
-                  )}
+                {/* Split 2-Pane or Single-Pane Body */}
+                <div
+                  className={
+                    bilingualView
+                      ? 'grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200'
+                      : ''
+                  }
+                >
+                  {/* LEFT PANE: ORIGINAL ENGLISH */}
+                  <div className="p-5 space-y-3.5">
+                    {bilingualView && (
+                      <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100 pb-2">
+                        <span>EN · Original Exam (Chuẩn Tiếng Anh)</span>
+                        <span className="text-[10px] font-medium normal-case text-slate-400">
+                          Giữ nguyên thuật ngữ AWS gốc
+                        </span>
+                      </div>
+                    )}
 
-                  <p className="text-sm font-medium text-[#16191F] leading-relaxed">{q.prompt}</p>
+                    {q.caseStudy && (
+                      <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700">
+                        <strong>{q.caseStudy.title}:</strong> {q.caseStudy.content}
+                      </div>
+                    )}
 
-                  {/* Show Options / Mapping summary */}
-                  {q.type === 'matching' && q.matchingPrompts ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
-                      {q.matchingPrompts.map((mp) => {
-                        const expected = q.correctMapping?.[mp.id];
-                        const chosen = userAns?.mapping?.[mp.id];
-                        const optText = q.options.find((o) => o.id === expected)?.text ?? '';
-                        const ok = chosen === expected;
-                        return (
-                          <div
-                            key={mp.id}
-                            className={`p-2.5 rounded border ${
-                              ok
-                                ? 'bg-emerald-50/50 border-emerald-200'
-                                : 'bg-rose-50/50 border-rose-200'
-                            }`}
-                          >
-                            <div className="font-semibold text-slate-800">
-                              {mp.id}. {mp.text}
+                    <p className="text-sm font-medium text-[#16191F] leading-relaxed">{q.prompt}</p>
+
+                    {q.type === 'matching' && q.matchingPrompts ? (
+                      <div className="grid grid-cols-1 gap-2 text-xs">
+                        {q.matchingPrompts.map((mp) => {
+                          const expected = q.correctMapping?.[mp.id];
+                          const chosen = userAns?.mapping?.[mp.id];
+                          const optText = q.options.find((o) => o.id === expected)?.text ?? '';
+                          const ok = chosen === expected;
+                          return (
+                            <div
+                              key={mp.id}
+                              className={`p-2.5 rounded border ${
+                                ok
+                                  ? 'bg-emerald-50/50 border-emerald-200'
+                                  : 'bg-rose-50/50 border-rose-200'
+                              }`}
+                            >
+                              <div className="font-semibold text-slate-800">
+                                {mp.id}. {mp.text}
+                              </div>
+                              <div className="mt-1">
+                                Selected: <strong>{chosen || '—'}</strong> · Official:{' '}
+                                <strong className="text-emerald-700">
+                                  {expected} ({optText})
+                                </strong>
+                              </div>
                             </div>
-                            <div className="mt-1">
-                              Bạn chọn: <strong>{chosen || '—'}</strong> · Đúng:{' '}
-                              <strong className="text-emerald-700">
-                                {expected} ({optText})
-                              </strong>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5 text-xs sm:text-sm">
+                        {q.options.map((opt) => {
+                          const isRightOpt = q.correctAnswer?.includes(opt.id);
+                          const isUserOpt =
+                            q.type === 'ordering'
+                              ? false
+                              : userAns?.selected?.includes(opt.id);
+
+                          return (
+                            <div
+                              key={opt.id}
+                              className={`px-3 py-2 rounded border flex items-center justify-between gap-2 ${
+                                isRightOpt
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-medium'
+                                  : isUserOpt
+                                    ? 'bg-rose-50 border-rose-300 text-rose-950'
+                                    : 'bg-slate-50/50 border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <span>
+                                <strong className="mr-1.5">{opt.id}.</strong>
+                                {opt.text}
+                              </span>
+                              {isRightOpt && (
+                                <span className="text-[11px] font-bold text-emerald-700 shrink-0">
+                                  Correct
+                                </span>
+                              )}
+                              {!isRightOpt && isUserOpt && (
+                                <span className="text-[11px] font-bold text-rose-700 shrink-0">
+                                  Your choice
+                                </span>
+                              )}
                             </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 text-xs sm:text-sm">
-                      {q.options.map((opt) => {
-                        const isRightOpt = q.correctAnswer?.includes(opt.id);
-                        const isUserOpt =
-                          q.type === 'ordering'
-                            ? false
-                            : userAns?.selected?.includes(opt.id);
+                          );
+                        })}
+                      </div>
+                    )}
 
-                        return (
-                          <div
-                            key={opt.id}
-                            className={`px-3 py-2 rounded border flex items-center justify-between gap-2 ${
-                              isRightOpt
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-medium'
-                                : isUserOpt
-                                  ? 'bg-rose-50 border-rose-300 text-rose-950'
-                                  : 'bg-slate-50/50 border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <span>
-                              <strong className="mr-1.5">{opt.id}.</strong>
-                              {opt.text}
-                            </span>
-                            {isRightOpt && (
-                              <span className="text-[11px] font-bold text-emerald-700 shrink-0">
-                                Đáp án đúng
-                              </span>
-                            )}
-                            {!isRightOpt && isUserOpt && (
-                              <span className="text-[11px] font-bold text-rose-700 shrink-0">
-                                Bạn đã chọn
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {/* Explanation */}
-                  <div className="bg-amber-50/70 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                    <strong className="text-[#9A3412]">Giải thích (Tiếng Việt): </strong>
-                    {q.explanation}
+                    {!bilingualView && (
+                      <div className="bg-amber-50/70 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                        <strong className="text-[#9A3412]">Giải thích: </strong>
+                        {q.explanation}
+                      </div>
+                    )}
                   </div>
+
+                  {/* RIGHT PANE: NATIVE LANGUAGE TRANSLATION & SYSTEMATIC BREAKDOWN */}
+                  {bilingualView && (
+                    <div className="p-5 space-y-4 bg-[#FAFBFD]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-[#0B57D0]">
+                          {nativeLangMeta.name} · Dịch &amp; Phân tích hệ thống
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={isTranslating}
+                          onClick={() => handleTranslateQuestion(q)}
+                          className="no-print inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#E8F0FE] hover:bg-[#D2E3FC] text-[#0B57D0] text-[11px] font-bold cursor-pointer disabled:opacity-50 transition"
+                        >
+                          {isTranslating ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Gemini đang dịch &amp; phân tích...</span>
+                            </>
+                          ) : cachedTranslation ? (
+                            <>
+                              <RefreshCw className="w-3 h-3" />
+                              <span>Dịch lại bằng Gemini</span>
+                            </>
+                          ) : (
+                            <>
+                              <GeminiSparkleIcon className="w-3.5 h-3.5" />
+                              <span>Dịch câu &amp; Phân tích từng đáp án</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {translateErr && (
+                        <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-rose-800 flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span>{translateErr}</span>
+                        </div>
+                      )}
+
+                      {cachedTranslation ? (
+                        <div className="space-y-3.5">
+                          {cachedTranslation.translatedCaseStudy && (
+                            <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
+                              <strong>Tình huống (Case Study):</strong>{' '}
+                              {cachedTranslation.translatedCaseStudy}
+                            </div>
+                          )}
+
+                          {/* Translated Stem */}
+                          <div className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
+                            {cachedTranslation.translatedPrompt}
+                          </div>
+
+                          {/* Key Clues */}
+                          {cachedTranslation.keyClues.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-bold text-slate-500 mr-1">
+                                Từ khóa:
+                              </span>
+                              {cachedTranslation.keyClues.map((clue, cIdx) => (
+                                <span
+                                  key={cIdx}
+                                  className="px-2 py-0.5 rounded-full bg-[#E8F0FE] text-[#0B57D0] text-[11px] font-semibold"
+                                >
+                                  {clue}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Translated Matching Prompts if matching question */}
+                          {q.type === 'matching' &&
+                            q.matchingPrompts &&
+                            cachedTranslation.translatedMatchingPrompts && (
+                              <div className="space-y-1.5 bg-white border border-slate-200 rounded-lg p-3 text-xs">
+                                <div className="font-bold text-slate-600 uppercase text-[10px]">
+                                  Tình huống ghép cặp đã dịch:
+                                </div>
+                                {q.matchingPrompts.map((mp) => (
+                                  <div key={mp.id} className="text-slate-800">
+                                    <strong>{mp.id}.</strong>{' '}
+                                    {cachedTranslation.translatedMatchingPrompts?.[mp.id] || mp.text}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                          {/* Systematic Option-by-Option Breakdown (Translation + Why Right / Why Eliminated) */}
+                          <div className="space-y-2">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                              Phân tích có hệ thống từng lựa chọn:
+                            </div>
+                            {q.options.map((opt) => {
+                              const transOpt = cachedTranslation.translatedOptions[opt.id];
+                              const bd = cachedTranslation.optionBreakdowns[opt.id];
+                              const isRightOpt = q.correctAnswer?.includes(opt.id) ?? bd?.isCorrect;
+
+                              return (
+                                <div
+                                  key={opt.id}
+                                  className={`p-3 rounded-lg border text-xs space-y-1 ${
+                                    isRightOpt
+                                      ? 'bg-emerald-50/70 border-emerald-200'
+                                      : 'bg-white border-slate-200'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="font-semibold text-[#1F1F1F]">
+                                      <span className="mr-1.5">{opt.id}.</span>
+                                      {transOpt || opt.text}
+                                    </div>
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                                        isRightOpt
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-rose-100 text-rose-800'
+                                      }`}
+                                    >
+                                      {isRightOpt ? '✓ CHỌN' : '✗ LOẠI'}
+                                    </span>
+                                  </div>
+                                  {bd?.reason && (
+                                    <p className="text-slate-700 leading-relaxed">{bd.reason}</p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Exam Trap Callout */}
+                          {cachedTranslation.examTrap && (
+                            <div className="bg-amber-50 border-l-4 border-[#FF9900] rounded-r p-3 text-xs text-slate-800 leading-relaxed">
+                              <strong className="text-[#9A3412]">Bẫy thi &amp; Mẹo nhớ: </strong>
+                              {cachedTranslation.examTrap}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
+                            <strong className="text-[#9A3412]">
+                              Giải thích chuẩn có sẵn (Tiếng Việt):{' '}
+                            </strong>
+                            {q.explanation}
+                          </div>
+
+                          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center space-y-2">
+                            <p className="text-xs text-slate-600">
+                              Muốn dịch nguyên văn câu hỏi + 4 đáp án sang{' '}
+                              <strong>{nativeLangMeta.name}</strong> và xem phân tích rõ{' '}
+                              <strong>tại sao không chọn từng câu A/B/C/D còn lại</strong>?
+                            </p>
+                            <button
+                              type="button"
+                              disabled={isTranslating}
+                              onClick={() => handleTranslateQuestion(q)}
+                              className="no-print inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-xs font-bold cursor-pointer transition"
+                            >
+                              <GeminiSparkleIcon className="w-3.5 h-3.5" />
+                              <span>
+                                {aiSettings.apiKey.trim()
+                                  ? 'Dịch & Phân tích bằng Gemini ngay'
+                                  : 'Nhập Gemini API Key để Dịch & Phân tích'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </article>
             );

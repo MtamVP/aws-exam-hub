@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { BUILTIN_EXAMS } from './data/exams';
-import { AiQuestionContext } from './types/ai';
+import { AiQuestionContext, AiSettings } from './types/ai';
+import { loadAiSettings } from './utils/aiClient';
 import {
   BookmarkEntry,
   Exam,
@@ -60,6 +61,8 @@ export const App: React.FC = () => {
   const [aiSidebarOpen, setAiSidebarOpen] = useState(false);
   const [aiContext, setAiContext] = useState<AiQuestionContext | null>(null);
   const [aiAutoPrompt, setAiAutoPrompt] = useState<AiAutoPromptRequest | null>(null);
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() => loadAiSettings());
+  const [geminiSettingsSignal, setGeminiSettingsSignal] = useState(0);
 
   const allExams = useMemo(() => [...BUILTIN_EXAMS, ...customExams], [customExams]);
 
@@ -317,6 +320,12 @@ export const App: React.FC = () => {
             <ScoreReport
               exam={exam}
               attempt={attempt}
+              aiSettings={aiSettings}
+              onUpdateAiSettings={setAiSettings}
+              onOpenGeminiSettings={() => {
+                setGeminiSettingsSignal((n) => n + 1);
+                setAiSidebarOpen(true);
+              }}
               isBookmarked={isBookmarked}
               onToggleBookmark={handleToggleBookmark}
               onBackToDashboard={() => setView({ name: 'dashboard' })}
@@ -382,6 +391,9 @@ export const App: React.FC = () => {
         questionContext={view.name === 'dashboard' || view.name === 'lobby' ? null : aiContext}
         autoPrompt={aiAutoPrompt}
         onConsumeAutoPrompt={() => setAiAutoPrompt(null)}
+        settingsOpenSignal={geminiSettingsSignal}
+        externalSettings={aiSettings}
+        onSettingsChange={setAiSettings}
       />
     </>
   );

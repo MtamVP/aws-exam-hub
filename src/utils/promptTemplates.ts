@@ -81,22 +81,23 @@ export function generateExamPrompt(config: PromptConfig): string {
   const scoredCount = config.questionCount - unscoredCount;
   const langLabel =
     config.explanationLang === 'Vietnamese'
-      ? 'Vietnamese (Tiếng Việt tự nhiên, giải thích rõ tại sao đáp án đúng và tại sao các bẫy phổ biến sai)'
-      : 'English (clear technical rationale for correct answer and distractors)';
+      ? 'Vietnamese (Tiếng Việt tự nhiên, giữ nguyên tên dịch vụ AWS tiếng Anh). EVERY explanation MUST be systematic and structured: (1) Từ khóa quyết định trong đề; (2) Tại sao đáp án đúng thỏa mãn toàn bộ yêu cầu; (3) Tại sao TỪNG đáp án sai (A/B/C/D/E) bị loại; (4) Bẫy thi cần nhớ.'
+      : 'English. EVERY explanation MUST be systematic and structured: (1) Key scenario constraints; (2) Why the correct option(s) fit; (3) Why EACH distractor option (A/B/C/D/E) is eliminated; (4) Key AWS exam trap.';
 
   if (config.outputFormat === 'json') {
     const advancedTypesNote = config.includeAdvancedTypes
       ? `- Mix question types realistically: ~75% "single" (4 options A-D), ~15% "multiple" (5 options A-E, ending prompt with "(Choose TWO.)" and selectCount: 2), plus 2 "ordering" questions, 2 "matching" questions, and 1 3-question "caseStudy" block.`
       : `- Use ~82% "single" (4 options A-D) and ~18% "multiple" (5 options A-E, ending prompt with "(Choose TWO.)" and selectCount: 2).`;
 
-    return `You are an AWS Certification Exam Item Author. Generate a realistic, full-length practice exam for **${config.examCode} — ${config.examTitle}** (${config.level}) strictly as a single valid JSON object (no markdown commentary outside the JSON code block).
+    return `You are a Principal AWS Certified Exam Item Author. Generate a realistic, full-length practice exam for **${config.examCode} — ${config.examTitle}** (${config.level}) strictly as a single valid JSON object (no markdown commentary outside the JSON code block).
 
 Requirements:
 1. Total questions: ${config.questionCount} (${scoredCount} with "scored": true, ${unscoredCount} with "scored": false distributed randomly as experimental items).
 2. Follow the official ${config.examCode} Exam Blueprint domains and weights so the "scored": true counts per domain match the official blueprint percentages.
 3. ${advancedTypesNote}
-4. Every question must be scenario-based, realistic to Pearson VUE AWS exams, with plausible distractors.
-5. Write "explanation" in ${langLabel}.
+4. Every question must be scenario-based in authentic Pearson VUE English, with realistic, closely-related AWS service distractors (avoid obvious jokes or impossible choices).
+5. Write "explanation" in ${langLabel}
+6. Never use partial-credit tricks; ensure Multiple Response, Ordering, and Matching keys are 100% unambiguous according to current AWS documentation.
 
 Output MUST strictly match this JSON schema:
 \`\`\`json
@@ -125,7 +126,7 @@ Output MUST strictly match this JSON schema:
       "correctAnswer": ["B"],
       "scored": true,
       "domain": "D1: Domain Name",
-      "explanation": "Giải thích chi tiết..."
+      "explanation": "[ĐÚNG] Đáp án B (AWS Secrets Manager) đáp ứng... | [LOẠI A] ... vì ... | [LOẠI C] ... vì ... | [LOẠI D] ... vì ... | [BẪY THI] Phân biệt B vs A..."
     },
     {
       "number": 2,
@@ -216,7 +217,8 @@ Structure your document using these EXACT headings and labels:
    - Heading: \`COMPLETE ANSWER KEY & SCORING GUIDE\`
    - 5-column table with exact headers: \`Q# | Answer | Type | Domain | Brief Explanation (${config.explanationLang === 'Vietnamese' ? 'Tiếng Việt' : 'English'})\`
    - \`Type\` must be \`SCORED\` (${scoredCount} items) or \`UNSCORED\` (${unscoredCount} items).
-   - \`Answer\` formats: \`B\`, \`A, C\`, \`B -> D -> A -> C\`, or \`1-C, 2-A, 3-D, 4-B\`.`;
+   - \`Answer\` formats: \`B\`, \`A, C\`, \`B -> D -> A -> C\`, or \`1-C, 2-A, 3-D, 4-B\`.
+   - Each explanation MUST systematically state: (a) why the correct answer fits the scenario constraints, (b) why each distractor option is eliminated, and (c) the key AWS exam trap.`;
 }
 
 export const SAMPLE_EXAM_JSON = JSON.stringify(

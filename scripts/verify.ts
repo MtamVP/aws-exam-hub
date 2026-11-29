@@ -35,7 +35,10 @@ import {
   buildQuestionOrder,
   computeTimeAllowedSeconds,
 } from '../src/utils/examBuilder';
-import { buildQuestionSystemPrompt } from '../src/utils/aiClient';
+import {
+  buildQuestionSystemPrompt,
+  parseBilingualTranslationJson,
+} from '../src/utils/aiClient';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -431,8 +434,40 @@ function verifyAiPromptSecurity() {
   );
   check.ok(fullPrompt.includes('Official Correct Answer: B'), 'Full prompt includes official answer');
   check.ok(fullPrompt.includes('Reference Explanation:'), 'Full prompt includes Vietnamese explanation');
+  check.ok(
+    fullPrompt.includes('MANDATORY SYSTEMATIC EXPLANATION FORMAT') &&
+      fullPrompt.includes('Phân tích loại trừ từng đáp án SAI'),
+    'Full prompt enforces systematic option-by-option elimination',
+  );
 
-  console.log('✔ BYOK AI prompt builder verified (spoiler-free guard + full Score Report explanation)');
+  // Verify bilingual JSON translation parser (with markdown code fences)
+  const sampleGeminiReply = `\`\`\`json
+  {
+    "translatedPrompt": "Một công ty bán lẻ muốn chuyển nền tảng e-commerce lên AWS.",
+    "translatedOptions": {
+      "A": "Đổi chi phí biến đổi thành chi phí cố định",
+      "B": "Ngừng đoán dung lượng (Stop guessing capacity)",
+      "C": "Duy trì quyền kiểm soát phần cứng vật lý",
+      "D": "Tăng khả năng dự đoán chi phí đầu tư (CapEx)"
+    },
+    "keyClues": ["unpredictable traffic spikes", "idle server capacity"],
+    "whyCorrect": "Stop guessing capacity cho phép scale theo nhu cầu thực tế.",
+    "optionBreakdowns": {
+      "A": { "isCorrect": false, "reason": "Ngược lại với lợi ích cloud (phải là fixed sang variable)." },
+      "B": { "isCorrect": true, "reason": "Đáp ứng đúng nhu cầu mở rộng/thu hẹp tự động." },
+      "C": { "isCorrect": false, "reason": "AWS quản lý phần cứng vật lý." },
+      "D": { "isCorrect": false, "reason": "Cloud chuyển CapEx thành OpEx." }
+    },
+    "examTrap": "Cẩn thận câu A đảo ngược thuật ngữ fixed vs variable expense."
+  }
+  \`\`\``;
+  const parsedTrans = parseBilingualTranslationJson(sampleGeminiReply, 'vi');
+  check.equal(parsedTrans.language, 'vi');
+  check.equal(parsedTrans.keyClues.length, 2);
+  check.equal(parsedTrans.optionBreakdowns['B']?.isCorrect, true);
+  check.equal(parsedTrans.optionBreakdowns['A']?.isCorrect, false);
+
+  console.log('✔ Gemini BYOK systematic prompt & bilingual translation parser verified');
 }
 
 verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
