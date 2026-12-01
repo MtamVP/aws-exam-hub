@@ -396,14 +396,20 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content }) => {
         continue;
       }
 
-      // Unordered List (- / * / ✅) with nested indentation support
+      // Unordered List (- / * / ✅) with nested bullet & nested ordered sub-item support
       if (/^(?:[-*+]\s+|✅\s+)/.test(trimmed)) {
-        const listItems: Array<{ level: number; text: string }> = [];
+        const listItems: Array<{ level: number; text: string; orderedNum?: string }> = [];
         while (
           i < lines.length &&
-          /^\s*(?:[-*+]\s+|✅\s+)/.test(lines[i])
+          (/^\s*(?:[-*+]\s+|✅\s+)/.test(lines[i]) || /^\s{2,}\d+\.\s+/.test(lines[i]))
         ) {
           const rawLine = lines[i];
+          const ordSub = /^\s{2,}(\d+)\.\s+([\s\S]+)$/.exec(rawLine);
+          if (ordSub) {
+            listItems.push({ level: 1, text: ordSub[2], orderedNum: ordSub[1] });
+            i++;
+            continue;
+          }
           const indentSpaces = (/^(\s*)/.exec(rawLine)?.[1].length) ?? 0;
           const level = Math.min(2, Math.floor(indentSpaces / 2));
           const cleanItem = rawLine.trim().replace(/^(?:[-*+]\s+)/, '');
@@ -413,10 +419,28 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content }) => {
         elements.push(
           <ul
             key={`ul-${blockKey++}`}
-            className="my-3 space-y-2 pl-5 list-disc text-sm text-slate-700"
+            className="my-3.5 space-y-2 pl-5 list-disc marker:text-[#FF9900] text-sm sm:text-[15px] text-slate-700"
           >
             {listItems.map((item, idx) => {
-              const indentClass = item.level === 1 ? 'ml-5 list-[circle]' : item.level >= 2 ? 'ml-9 list-[square]' : '';
+              if (item.orderedNum) {
+                return (
+                  <li
+                    key={idx}
+                    className="list-none ml-4 flex items-start gap-2.5 leading-7"
+                  >
+                    <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded bg-[#232F3E]/10 text-[#232F3E] text-xs font-extrabold mt-1 shrink-0">
+                      {item.orderedNum}.
+                    </span>
+                    <span className="min-w-0 flex-1">{renderInline(item.text)}</span>
+                  </li>
+                );
+              }
+              const indentClass =
+                item.level === 1
+                  ? 'ml-5 list-[circle] marker:text-slate-400'
+                  : item.level >= 2
+                    ? 'ml-9 list-[square] marker:text-slate-400'
+                    : '';
               const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(item.text);
               if (taskMatch) {
                 const checked = taskMatch[1].toLowerCase() === 'x';
@@ -456,10 +480,10 @@ export const MarkdownViewer: React.FC<MarkdownViewerProps> = ({ content }) => {
         elements.push(
           <ol
             key={`ol-${blockKey++}`}
-            className="my-3 space-y-2 pl-5 list-decimal text-sm text-slate-700"
+            className="my-3.5 space-y-2.5 pl-6 list-decimal marker:font-bold marker:text-[#232F3E] text-sm sm:text-[15px] text-slate-700"
           >
             {listItems.map((item, idx) => (
-              <li key={idx} className="leading-7">
+              <li key={idx} className="leading-7 pl-1">
                 {renderInline(item)}
               </li>
             ))}

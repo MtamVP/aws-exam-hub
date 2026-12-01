@@ -452,12 +452,15 @@ function formatRunsToMarkdown(runs: PdfStyledRun[]): string {
     if (!r.str) continue;
     const prevRun = i > 0 ? runs[i - 1] : null;
     const gap = prevRun ? r.x - prevRun.endX : 0;
+    const prevEndsOpening = prevRun ? /[(\[{“"']$/.test(prevRun.str.trimEnd()) : false;
+    const currStartsClosing = /^[,.;:!?)\]}]/.test(r.str.trimStart());
     const needsSpace =
       prevRun &&
       gap > 2.2 &&
       !prevRun.str.endsWith(' ') &&
       !r.str.startsWith(' ') &&
-      !/^[,.;:!?)\]]/.test(r.str);
+      !prevEndsOpening &&
+      !currStartsClosing;
 
     const text = (needsSpace ? ' ' : '') + r.str;
     const bold = r.bold && !r.mono;
@@ -690,84 +693,83 @@ function buildMarkdownTableFromBlock(blockRows: PdfVisualRow[]): string[] | null
   return ['', headerRow, sepRow, ...bodyRows, ''];
 }
 
-function pageRowsToMarkdownLines(rows: PdfVisualRow[]): string[] {
-  const out: string[] = [];
+interface PdfStreamState {
+  lastBlockKind:
+    | 'h1'
+    | 'h2'
+    | 'bullet'
+    | 'subbullet'
+    | 'ordered'
+    | 'subordered'
+    | 'para'
+    | 'callout'
+    | 'calloutBox'
+    | 'table'
+    | null;
+  lastPlain: string;
+}
 
-  const isHeadingRow = (r: PdfVisualRow): boolean =>
-    (r.maxH >= 11.4 && r.minX <= 58 && r.segments.length <= 2) ||
+function isSentenceEnding(text: string): boolean {
+  const t = text.replace(/[*_`]/g, '').trim();
+  return /[.!?]["'”)]*$/.test(t);
+}
+
+function isContinuationCandidate(prevPlain: string, nextPlain: string, nextMd: string): boolean {
+  const nextTrim = nextPlain.trim();
+  if (!nextTrim) return false;
+  if (/^(?:\d+\.\s+|[•▪●]\s+)/.test(nextTrim)) return false;
+  if (/^\*\*[^*\n]{2,70}:\*\*/.test(nextMd.trim())) return false;
+  if (/^[^\n:]{2,45}:\s+/.test(nextTrim) && isSentenceEnding(prevPlain)) return false;
+  return !isSentenceEnding(prevPlain);
+}
+
+function pageRowsToMarkdownLines(
+  rows: PdfVisualRow[],
+  out: string[],
+  state: PdfStreamState,
+): void {
+  const isH1Row = (r: PdfVisualRow): boolean =>
+    (r.maxH >= 14.0 && r.minX <= 58) ||
     /^Section\s+\d+(?:[\s,&–-]+\d+)*\s*:/i.test(r.plain);
 
-  // Compute median line spacing & check multi-column sequences for tables
+  const isH2Row = (r: PdfVisualRow): boolean =>
+    r.maxH >= 11.5 && r.maxH < 14.0 && r.minX <= 58;
+
+  const isCalloutBoxHeaderRow = (r: PdfVisualRow): boolean =>
+    r.maxH >= 10.4 && r.maxH <= 10.65 && r.minX >= 58;
+
+  const isTableRow = (r: PdfVisualRow): boolean =>
+    r.maxH >= 9.6 && r.maxH <= 10.15 && state.lastBlockKind !== 'calloutBox';
+
   let i = 0;
   let lastY: number | null = null;
-  let lastBlockKind: 'heading' | 'bullet' | 'subbullet' | 'para' | 'table' | 'code' | null = null;
+  let isFirstRowOfPage = true;
 
   while (i < rows.length) {
     const r = rows[i];
+    const samePage = !isFirstRowOfPage && lastY !== null;
+    const dy = samePage ? lastY! - r.y : 999;
 
-    // Check if row `i` starts a table block (>= 2 multi-segment rows nearby matching anchors)
-    if (!isHeadingRow(r) && r.segments.length >= 2 && r.minX <= 120) {
-      // Peek ahead to find contiguous table rows
-      let endIdx = i;
-      let multiCount = r.segments.length >= 2 ? 1 : 0;
-
-      for (let j = i + 1; j < rows.length; j++) {
-        const nextRow = rows[j];
-        const dy = rows[j - 1].y - nextRow.y;
-        if (dy > 38) break;
-        if (isHeadingRow(nextRow)) break;
-        // Stop table if a full-width narrative paragraph line at left margin starts cleanly after a gap
-        if (
-          nextRow.segments.length === 1 &&
-          nextRow.minX <= 54 &&
-          nextRow.maxEndX > 460 &&
-          dy >= 17
-        ) {
-          break;
-        }
-        // Keep indented bullet rows out of tables if they have only 1 segment at bullet margin without col2
-        if (nextRow.segments.length >= 2) {
-          multiCount++;
-          endIdx = j;
-        } else if (nextRow.minX >= 100 || (dy <= 16.5 && nextRow.segments[0].endX <= 490)) {
-          endIdx = j;
-        } else {
-          break;
-        }
+    // 1. Section H1 Heading (h = 15.5) — handles 2-line wrapped section titles seamlessly
+    if (isH1Row(r)) {
+      if (samePage && state.lastBlockKind === 'h1' && dy <= 24 && out.length >= 2 && out[out.length - 2].startsWith('# ')) {
+        out[out.length - 2] = `${out[out.length - 2]} ${r.plain}`;
+      } else {
+        if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+        out.push(`# ${r.plain}`);
+        out.push('');
       }
-
-      if (multiCount >= 2 && endIdx - i >= 2) {
-        const tableLines = buildMarkdownTableFromBlock(rows.slice(i, endIdx + 1));
-        if (tableLines) {
-          out.push(...tableLines);
-          lastY = rows[endIdx].y;
-          lastBlockKind = 'table';
-          i = endIdx + 1;
-          continue;
-        }
-      }
-    }
-
-    const dy = lastY !== null ? lastY - r.y : 20;
-
-    // 1. Section Heading (Top-level Section X: Title)
-    if (/^Section\s+\d+(?:[\s,&–-]+\d+)*\s*:/i.test(r.plain) || (r.maxH >= 14 && r.minX <= 58)) {
-      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-      out.push(`# ${r.plain}`);
-      out.push('');
       lastY = r.y;
-      lastBlockKind = 'heading';
+      isFirstRowOfPage = false;
+      state.lastBlockKind = 'h1';
+      state.lastPlain = r.plain;
       i++;
       continue;
     }
 
-    // 2. Subsection Heading (1. Title, 2. Title, or h >= 11.4 bold)
-    if (
-      (r.maxH >= 11.4 && r.minX <= 58) ||
-      (/^\d+\.\s+[A-ZÀ-ỸĂÂĐÊÔƠƯ]/.test(r.plain) && r.minX <= 62 && r.plain.length <= 125)
-    ) {
-      if (lastBlockKind === 'heading' && dy <= 18 && out.length >= 2 && out[out.length - 2].startsWith('## ')) {
-        // Wrapped 2-line subsection heading
+    // 2. Subsection H2 Heading (ONLY h = 12.2, never h = 10.3 numbered lists)
+    if (isH2Row(r)) {
+      if (samePage && state.lastBlockKind === 'h2' && dy <= 19 && out.length >= 2 && out[out.length - 2].startsWith('## ')) {
         out[out.length - 2] = `${out[out.length - 2]} ${r.plain}`;
       } else {
         if (out.length > 0 && out[out.length - 1] !== '') out.push('');
@@ -775,113 +777,271 @@ function pageRowsToMarkdownLines(rows: PdfVisualRow[]): string[] {
         out.push('');
       }
       lastY = r.y;
-      lastBlockKind = 'heading';
+      isFirstRowOfPage = false;
+      state.lastBlockKind = 'h2';
+      state.lastPlain = r.plain;
       i++;
       continue;
+    }
+
+    // 3. Special Shaded Callout Box Header (e.g., Page 23 SNS + SQS Fan-Out box)
+    if (isCalloutBoxHeaderRow(r)) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      out.push(`> **${r.plain.replace(/^\*\*|\*\*$/g, '')}**`);
+      lastY = r.y;
+      isFirstRowOfPage = false;
+      state.lastBlockKind = 'calloutBox';
+      state.lastPlain = r.plain;
+      i++;
+      continue;
+    }
+
+    // Check if inside an active shaded callout box (indented x >= 60, continuing lines dy <= 25)
+    if (state.lastBlockKind === 'calloutBox' && samePage && r.minX >= 58 && dy <= 26) {
+      const boxMd = formatRunsToMarkdown(r.runs).trim();
+      if (boxMd) {
+        const prevLine = out[out.length - 1] ?? '';
+        if (prevLine.startsWith('> **') && prevLine.endsWith('**') && dy >= 17) {
+          out.push(`> ${boxMd}`);
+        } else if (dy <= 18.5 || isContinuationCandidate(state.lastPlain, r.plain, boxMd)) {
+          out[out.length - 1] = `${prevLine} ${boxMd}`;
+        } else {
+          out.push(`> ${boxMd}`);
+        }
+        state.lastPlain = r.plain;
+      }
+      lastY = r.y;
+      isFirstRowOfPage = false;
+      i++;
+      continue;
+    }
+
+    // 4. Table Block Detection (h ≈ 10.0, multi-column anchor alignment)
+    if (r.segments.length >= 2 && r.minX <= 120 && isTableRow(r)) {
+      let endIdx = i;
+      let multiCount = 1;
+
+      for (let j = i + 1; j < rows.length; j++) {
+        const nextRow = rows[j];
+        const rowDy = rows[j - 1].y - nextRow.y;
+        if (rowDy > 38) break;
+        if (isH1Row(nextRow) || isH2Row(nextRow) || nextRow.maxH >= 10.2) break;
+        if (
+          nextRow.segments.length === 1 &&
+          nextRow.minX <= 54 &&
+          nextRow.maxEndX > 460 &&
+          rowDy >= 17
+        ) {
+          break;
+        }
+        if (nextRow.segments.length >= 2) {
+          multiCount++;
+          endIdx = j;
+        } else if (nextRow.minX >= 100 || (rowDy <= 16.5 && nextRow.segments[0].endX <= 490)) {
+          endIdx = j;
+        } else {
+          break;
+        }
+      }
+
+      if (multiCount >= 2 && endIdx - i >= 1) {
+        const tableLines = buildMarkdownTableFromBlock(rows.slice(i, endIdx + 1));
+        if (tableLines) {
+          out.push(...tableLines);
+          lastY = rows[endIdx].y;
+          isFirstRowOfPage = false;
+          state.lastBlockKind = 'table';
+          state.lastPlain = rows[endIdx].plain;
+          i = endIdx + 1;
+          continue;
+        }
+      }
     }
 
     // Format inline runs (Bold / Italic / Mono)
     const mdText = formatRunsToMarkdown(r.runs)
       .replace(/^[•▪●]\s*/, '')
+      .replace(/^\*\*(\d+\.)\*\*\s*/, '$1 ')
       .trim();
 
     if (!mdText) {
       lastY = r.y;
+      isFirstRowOfPage = false;
       i++;
       continue;
     }
 
-    // 3. Pure monospace command block
-    const isAllMono =
-      r.runs.every((run) => run.mono || !run.str.trim()) && r.runs.some((run) => run.mono);
-    if (isAllMono) {
-      if (lastBlockKind === 'code' && out.length > 0 && out[out.length - 1] === '```') {
-        out.pop();
-        out.push(r.plain);
-        out.push('```');
-      } else {
-        if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-        out.push('```bash');
-        out.push(r.plain);
-        out.push('```');
+    const ordMatch = /^(\d+)\.\s+([\s\S]+)$/.exec(mdText);
+
+    // 5. Ordered list items at top bullet margin (x ≈ 50.6, h ≈ 10.3, e.g., Page 4 "1. Tuân thủ pháp lý...")
+    if (r.maxH >= 10.15 && r.maxH <= 10.5 && r.minX <= 56 && ordMatch) {
+      if (state.lastBlockKind !== 'ordered' && out.length > 0 && out[out.length - 1] !== '') {
+        out.push('');
       }
+      out.push(`${ordMatch[1]}. ${ordMatch[2]}`);
       lastY = r.y;
-      lastBlockKind = 'code';
+      isFirstRowOfPage = false;
+      state.lastBlockKind = 'ordered';
+      state.lastPlain = r.plain;
       i++;
       continue;
     }
 
-    const startsWithBoldLead = /^\*\*[^*]+:\*\*/.test(mdText);
+    // 6. Nested Ordered list items under bullets (x ≈ 65.6, h ≈ 10.3, e.g., Page 6 "1. AWS Management Console...")
+    if (r.maxH >= 10.15 && r.maxH <= 10.5 && r.minX > 56 && r.minX < 74 && ordMatch) {
+      out.push(`  ${ordMatch[1]}. ${ordMatch[2]}`);
+      lastY = r.y;
+      isFirstRowOfPage = false;
+      state.lastBlockKind = 'subordered';
+      state.lastPlain = r.plain;
+      i++;
+      continue;
+    }
 
-    // 4. Nested Sub-bullet (x >= 74)
+    // 7. Nested Sub-bullet or wrapped line of subordered/subbullet (x >= 74)
     if (r.minX >= 74) {
       const canJoinSub =
-        lastBlockKind === 'subbullet' &&
-        dy <= 17.5 &&
-        !startsWithBoldLead &&
-        !/^[•▪●]/.test(r.plain);
-      if (canJoinSub) {
+        (samePage &&
+          (state.lastBlockKind === 'subbullet' || state.lastBlockKind === 'subordered') &&
+          (dy <= 17.5 || (dy <= 19.5 && isContinuationCandidate(state.lastPlain, r.plain, mdText))) &&
+          !/^[•▪●]/.test(r.plain)) ||
+        (!samePage &&
+          (state.lastBlockKind === 'subbullet' || state.lastBlockKind === 'subordered') &&
+          isContinuationCandidate(state.lastPlain, r.plain, mdText));
+
+      if (canJoinSub && out.length > 0) {
         out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
       } else {
         out.push(`  - ${mdText}`);
+        state.lastBlockKind = 'subbullet';
       }
       lastY = r.y;
-      lastBlockKind = 'subbullet';
+      isFirstRowOfPage = false;
+      state.lastPlain = r.plain;
       i++;
       continue;
     }
 
-    // 5. Primary Bullet (x in 56..73, or bullet marker)
+    // 8. Primary Bullet or wrapped line of Page-4 Ordered Item (x in 56..73.9)
     if (r.minX >= 56 || /^[•▪●]\s*/.test(r.plain)) {
-      const canJoinBullet =
-        lastBlockKind === 'bullet' &&
-        dy <= 17.5 &&
-        !startsWithBoldLead &&
+      const canJoinSamePage =
+        samePage &&
+        (state.lastBlockKind === 'bullet' || state.lastBlockKind === 'ordered') &&
+        (dy <= 17.5 || (dy <= 19.5 && isContinuationCandidate(state.lastPlain, r.plain, mdText))) &&
         !/^[•▪●]/.test(r.plain);
-      if (canJoinBullet) {
+
+      const canJoinCrossPage =
+        !samePage &&
+        (state.lastBlockKind === 'bullet' || state.lastBlockKind === 'ordered') &&
+        isContinuationCandidate(state.lastPlain, r.plain, mdText);
+
+      if ((canJoinSamePage || canJoinCrossPage) && out.length > 0) {
         out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
       } else {
         out.push(`- ${mdText}`);
+        state.lastBlockKind = 'bullet';
       }
       lastY = r.y;
-      lastBlockKind = 'bullet';
+      isFirstRowOfPage = false;
+      state.lastPlain = r.plain;
       i++;
       continue;
     }
 
-    // 6. Regular Body Paragraph (x < 56)
-    const isCallout = /^\*\*(?:Lưu ý|Nguyên tắc vàng|Mẹo thi|Trọng tâm|Cảnh báo|Quy tắc vàng|Tóm tắt nhanh)[^*]*:\*\*/i.test(
-      mdText,
-    );
-    const canJoinPara =
-      lastBlockKind === 'para' &&
-      dy <= 18.5 &&
-      !startsWithBoldLead &&
-      !isCallout;
+    // 9. Regular Body Paragraph / Callout Line (x < 56, h ≈ 10.8)
+    const isCalloutLead =
+      /^\*\*(?:Lưu ý|Nguyên tắc vàng|Mẹo thi|Mẹo thao tác|Trọng tâm|Cảnh báo|Quy tắc vàng|Tóm tắt nhanh|Kiến trúc chống DDoS chuẩn)[^*]*:\*\*/i.test(
+        mdText,
+      );
 
-    if (canJoinPara && out.length > 0) {
+    const canJoinPara =
+      ((samePage && dy <= 18.8 && !isCalloutLead) ||
+        (!samePage &&
+          (state.lastBlockKind === 'para' || state.lastBlockKind === 'callout') &&
+          isContinuationCandidate(state.lastPlain, r.plain, mdText)));
+
+    if (canJoinPara && out.length > 0 && out[out.length - 1] !== '') {
       out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
     } else {
       if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-      out.push(isCallout ? `> ${mdText}` : mdText);
+      out.push(isCalloutLead ? `> ${mdText}` : mdText);
+      state.lastBlockKind = isCalloutLead ? 'callout' : 'para';
     }
     lastY = r.y;
-    lastBlockKind = 'para';
+    isFirstRowOfPage = false;
+    state.lastPlain = r.plain;
+    i++;
+  }
+}
+
+function mergeSplitTablesInMarkdown(md: string): string {
+  const lines = md.split('\n');
+  const merged: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    merged.push(lines[i]);
+    // Detect end of a table row, followed by blank line(s), followed by the exact same table header + separator
+    if (lines[i].startsWith('|') && lines[i].endsWith('|')) {
+      // Find the header of the current table by scanning backwards in `merged`
+      let tblStart = merged.length - 1;
+      while (tblStart > 0 && merged[tblStart - 1].startsWith('|')) {
+        tblStart--;
+      }
+      const curHeader = merged[tblStart];
+      const curSep = merged[tblStart + 1];
+      if (curHeader && curSep && /^\|(?:\s*---+\s*\|)+$/.test(curSep)) {
+        let peek = i + 1;
+        while (peek < lines.length && lines[peek].trim() === '') peek++;
+        if (
+          peek + 2 < lines.length &&
+          lines[peek] === curHeader &&
+          lines[peek + 1] === curSep
+        ) {
+          // Skip blank lines and duplicate header+separator; continue seamlessly!
+          i = peek + 2;
+          continue;
+        }
+      }
+    }
     i++;
   }
 
-  return out;
+  return merged.join('\n');
 }
 
 function finalizeSectionMarkdown(rawLines: string[]): string {
-  // Post-process across page breaks and merge wrapped bold/code spans cleanly
-  const joined = rawLines
+  let md = rawLines
     .join('\n')
-    .replace(/\*\* +\*\*/g, ' ')
-    .replace(/` +`/g, ' ')
+    // Merge adjacent identical bold/code markers
+    .replace(/\*\*\s*\*\*/g, ' ')
+    .replace(/`\s+`/g, ' ')
+    // Merge hyphenated split italics like "*cloud-* *agnostic*" -> "*cloud-agnostic*"
+    .replace(/(?<!\*)\*([^*\n]+)-\*\s+\*([^*\n]+)(?<!\*)\*(?!\*)/g, '*$1-$2*')
+    // Merge normal split italics across line wraps
+    .replace(/(?<!\*)\*([^*\n]+)\*\s+\*([^*\n]+)(?<!\*)\*(?!\*)/g, '*$1 $2*')
+    // Clean artificial pill padding around inline code punctuation
+    .replace(/`\s+([,.;:!?)\]])/g, '`$1')
+    .replace(/([(\[])\s+`/g, '$1`')
+    // Cleanly trim inner backtick padding and restore missing space before opening backtick (without crossing span boundaries)
+    .replace(/([\p{L}\p{N}])?(`[^`\n]+`)/gu, (_m, prevChar, codeSpan) => {
+      const inner = codeSpan.slice(1, -1).trim();
+      if (!inner) return prevChar ?? '';
+      return prevChar ? `${prevChar} \`${inner}\`` : `\`${inner}\``;
+    })
+    // Re-run punctuation cleanup in case trimmed span sits before punctuation
+    .replace(/`\s+([,.;:!?)\]])/g, '`$1')
+    // Clean superscript VPC IP formula cleanly into readable math/code expression
+    .replace(/`Usable IPs = 2\s*\(\s*32\s*[−-]\s*prefix\s*\)\s*[−-]\s*5`/g, '`Usable IPs = 2^(32 - prefix) - 5`')
+    // Fix en-dash/hyphen wrap spaces left by tight PDF wraps
+    .replace(/(\d)–\s+(\d)/g, '$1–$2')
+    .replace(/\bSite-\s+to-Site\b/g, 'Site-to-Site')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return fixPdfHyphenWraps(joined);
+
+  md = fixPdfHyphenWraps(md);
+  md = mergeSplitTablesInMarkdown(md);
+  return md.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function inferDomainTag(text: string): string | undefined {
@@ -934,6 +1094,7 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
   >();
 
   const allMdLines: string[] = [];
+  const streamState: PdfStreamState = { lastBlockKind: null, lastPlain: '' };
 
   // Pages 2..numPages contain Bảng Kiểm định & Sections 1..28 (Page 1 is cover + TOC)
   for (let p = 2; p <= pdfDoc.numPages; p++) {
@@ -964,7 +1125,8 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
     for (const item of tc.items) {
       if (!('str' in item)) continue;
       const decoded = decodePdfPua(item.str);
-      if (!decoded) continue;
+      // Skip empty or whitespace-only PDF spacer runs (which carry large widths bridging table columns)
+      if (!decoded.trim()) continue;
       const x = item.transform[4];
       const y = item.transform[5];
       // Skip running footer/header ("Trang X / 37", "Sổ tay Lý thuyết...")
@@ -989,10 +1151,12 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
       });
     }
 
-    // Group runs into visual rows sorted top-to-bottom (y desc) & left-to-right (x asc)
-    runs.sort((a, b) => b.y - a.y || a.x - b.x);
+    // Group normal runs (h > 8.8) into visual rows top-to-bottom, then snap superscript runs (h <= 8.8) onto nearest row
+    const normalRuns = runs.filter((r) => r.h > 8.8).sort((a, b) => b.y - a.y || a.x - b.x);
+    const superRuns = runs.filter((r) => r.h <= 8.8);
+
     const visualRows: PdfVisualRow[] = [];
-    for (const run of runs) {
+    for (const run of normalRuns) {
       if (!run.str.trim() && visualRows.length > 0) continue;
       const lastRow = visualRows[visualRows.length - 1];
       if (!lastRow || Math.abs(lastRow.y - run.y) > 3.5) {
@@ -1013,14 +1177,30 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
       }
     }
 
+    for (const sr of superRuns) {
+      let bestRow: PdfVisualRow | null = null;
+      let bestDist = 6.0;
+      for (const row of visualRows) {
+        const d = Math.abs(row.y - sr.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestRow = row;
+        }
+      }
+      if (bestRow) {
+        bestRow.runs.push(sr);
+        bestRow.minX = Math.min(bestRow.minX, sr.x);
+        bestRow.maxEndX = Math.max(bestRow.maxEndX, sr.endX);
+      }
+    }
+
     for (const row of visualRows) {
       row.runs.sort((a, b) => a.x - b.x);
-      row.segments = splitRunsIntoSegments(row.runs, 14);
+      row.segments = splitRunsIntoSegments(row.runs, 10);
       row.plain = formatPlainRuns(row.runs);
     }
 
-    const pageLines = pageRowsToMarkdownLines(visualRows);
-    allMdLines.push(...pageLines);
+    pageRowsToMarkdownLines(visualRows, allMdLines, streamState);
   }
 
   // Split reconstructed Markdown lines into Bảng Kiểm định + Section 1..28

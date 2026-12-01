@@ -839,21 +839,56 @@ function verifySaaDataIntegrity() {
   const handbookLessons = lessonsWithContent.filter(
     (l) => l.group === 'Sổ tay Lý thuyết (Section 1 → 28)',
   );
-  check.ok(
-    handbookLessons.length >= 15,
-    `Expected >= 15 handbook section lessons, got ${handbookLessons.length}`,
+  check.equal(
+    handbookLessons.length,
+    22,
+    `Expected exactly 22 handbook section lessons, got ${handbookLessons.length}`,
   );
   const handbookTableCount = handbookLessons.reduce(
     (sum, l) => sum + (l.content.match(/^\| ---/gm)?.length ?? 0),
     0,
   );
   check.ok(
-    handbookTableCount >= 10,
-    `Expected >= 10 reconstructed GFM tables in handbook lessons, got ${handbookTableCount}`,
+    handbookTableCount >= 20,
+    `Expected >= 20 reconstructed & merged GFM tables in handbook lessons, got ${handbookTableCount}`,
   );
   check.ok(
     handbookLessons.some((l) => l.content.includes('**') && l.content.includes('\n- ')),
     'Handbook lessons include formatted bold labels & Markdown bullets',
+  );
+  for (const hb of handbookLessons) {
+    const openParens = (hb.title.match(/\(/g) ?? []).length;
+    const closeParens = (hb.title.match(/\)/g) ?? []).length;
+    check.equal(openParens, closeParens, `Balanced parentheses in title: ${hb.title}`);
+    check.ok(
+      !/^\s*-\s+[a-zàáảãạăắằẳẵặâấầẩẫậđèéẻẽẹêếềểễệìíỉĩịòóỏõọôốồổỗộơớờởỡợùúủũụưứừửữựỳýỷỹỵ,;)\]]/m.test(
+        hb.content,
+      ),
+      `Handbook ${hb.id} has zero orphan lowercase bullets`,
+    );
+    check.ok(
+      !/^-\s+\d+\.\s+/m.test(hb.content),
+      `Handbook ${hb.id} has zero "- 1." double markers`,
+    );
+    check.ok(
+      !/`\s+[,.;:!?)\]]/.test(hb.content),
+      `Handbook ${hb.id} has no stray space before closing punctuation after code chip`,
+    );
+  }
+  const hb01 = handbookLessons.find((l) => l.id === 'saa-hb-01');
+  check.ok(
+    hb01 && hb01.content.includes('1. **Tuân thủ pháp lý') && !hb01.content.includes('## 1. Tuân thủ'),
+    'Section 1 & 3 renders Region criteria as clean ordered list, not H2 headings',
+  );
+  const hb02 = handbookLessons.find((l) => l.id === 'saa-hb-02');
+  check.ok(
+    hb02 && hb02.content.includes('  1. **AWS Management Console'),
+    'Section 4 preserves nested numbered list items cleanly',
+  );
+  const hb20 = handbookLessons.find((l) => l.id === 'saa-hb-20');
+  check.ok(
+    hb20 && hb20.content.includes('`Usable IPs = 2^(32 - prefix) - 5`'),
+    'Section 27 formats VPC subnet IP formula cleanly',
   );
   check.ok(
     lessonsWithContent.some((l) => l.id === 'saa-md-l-quyet-dinh-nhanh'),
