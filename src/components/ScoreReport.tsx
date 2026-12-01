@@ -48,6 +48,7 @@ import {
   formatDuration,
 } from '../utils/scoring';
 import { GeminiSparkleIcon } from './AiTutorSidebar';
+import { FormattedExamText } from './FormattedExamText';
 
 type BilingualEngineMode = 'chrome-native' | 'api-auto';
 
@@ -1052,11 +1053,14 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
 
                     {q.caseStudy && (
                       <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700">
-                        <strong>{q.caseStudy.title}:</strong> {q.caseStudy.content}
+                        <strong className="block mb-1">{q.caseStudy.title}:</strong>
+                        <FormattedExamText text={q.caseStudy.content} />
                       </div>
                     )}
 
-                    <p className="text-sm font-medium text-[#16191F] leading-relaxed">{q.prompt}</p>
+                    <div className="text-sm font-medium text-[#16191F] leading-relaxed">
+                      <FormattedExamText text={q.prompt} />
+                    </div>
 
                     {q.type === 'matching' && q.matchingPrompts ? (
                       <div className="grid grid-cols-1 gap-2 text-xs">
@@ -1099,7 +1103,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                           return (
                             <div
                               key={opt.id}
-                              className={`px-3 py-2 rounded border flex items-center justify-between gap-2 ${
+                              className={`px-3 py-2 rounded border flex items-start justify-between gap-2 ${
                                 isRightOpt
                                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-medium'
                                   : isUserOpt
@@ -1107,10 +1111,12 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                     : 'bg-slate-50/50 border-slate-200 text-slate-700'
                               }`}
                             >
-                              <span>
-                                <strong className="mr-1.5">{opt.id}.</strong>
-                                {opt.text}
-                              </span>
+                              <div className="flex-1 flex items-start gap-1.5 min-w-0">
+                                <strong className="shrink-0">{opt.id}.</strong>
+                                <div className="flex-1 min-w-0">
+                                  <FormattedExamText text={opt.text} compact />
+                                </div>
+                              </div>
                               {isRightOpt && (
                                 <span className="text-[11px] font-bold text-emerald-700 shrink-0">
                                   Correct
@@ -1128,9 +1134,9 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                     )}
 
                     {!isCardBilingual && (
-                      <div className="bg-amber-50/70 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                        <strong className="text-[#9A3412]">Giải thích: </strong>
-                        {q.explanation}
+                      <div className="bg-amber-50/70 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5">
+                        <strong className="text-[#9A3412] block">Giải thích:</strong>
+                        <FormattedExamText text={q.explanation} />
                       </div>
                     )}
                   </div>
@@ -1352,16 +1358,16 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                         <div lang="en" translate="yes" className="space-y-3.5">
                           {q.caseStudy && (
                             <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2.5 text-slate-700 leading-relaxed">
-                              <strong translate="no" className="notranslate">
-                                {q.caseStudy.title}:{' '}
+                              <strong translate="no" className="notranslate block mb-1">
+                                {q.caseStudy.title}:
                               </strong>
-                              <span>{q.caseStudy.content}</span>
+                              <FormattedExamText text={q.caseStudy.content} />
                             </div>
                           )}
 
-                          <p className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
-                            {q.prompt}
-                          </p>
+                          <div className="text-sm font-medium text-[#1F1F1F] leading-relaxed">
+                            <FormattedExamText text={q.prompt} />
+                          </div>
 
                           {q.type === 'matching' && q.matchingPrompts ? (
                             <div className="grid grid-cols-1 gap-2 text-xs">
@@ -1413,7 +1419,7 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                 return (
                                   <div
                                     key={opt.id}
-                                    className={`px-3 py-2 rounded border flex items-center justify-between gap-2 ${
+                                    className={`px-3 py-2 rounded border flex items-start justify-between gap-2 ${
                                       isRightOpt
                                         ? 'bg-emerald-50 border-emerald-300 text-emerald-950 font-medium'
                                         : isUserOpt
@@ -1421,12 +1427,14 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                                           : 'bg-white border-slate-200 text-slate-700'
                                     }`}
                                   >
-                                    <span>
-                                      <strong translate="no" className="notranslate mr-1.5">
+                                    <div className="flex-1 flex items-start gap-1.5 min-w-0">
+                                      <strong translate="no" className="notranslate shrink-0">
                                         {opt.id}.
                                       </strong>
-                                      <span>{opt.text}</span>
-                                    </span>
+                                      <div className="flex-1 min-w-0">
+                                        <FormattedExamText text={opt.text} compact />
+                                      </div>
+                                    </div>
                                     {isRightOpt && (
                                       <span
                                         translate="no"
@@ -1453,24 +1461,24 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                             (isLikelyVietnamese(q.explanation) ? (
                               <div
                                 translate="no"
-                                className="notranslate bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                                className="notranslate bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5"
                               >
-                                <strong className="text-[#9A3412]">Giải thích: </strong>
-                                <span>{q.explanation}</span>
+                                <strong className="text-[#9A3412] block">Giải thích:</strong>
+                                <FormattedExamText text={q.explanation} />
                               </div>
                             ) : (
                               <div
                                 lang="en"
                                 translate="yes"
-                                className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed"
+                                className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5"
                               >
                                 <strong
                                   translate="no"
-                                  className="notranslate text-[#9A3412] mr-1"
+                                  className="notranslate text-[#9A3412] block"
                                 >
                                   Giải thích:
                                 </strong>
-                                <span>{q.explanation}</span>
+                                <FormattedExamText text={q.explanation} />
                               </div>
                             ))}
                         </div>
@@ -1577,9 +1585,11 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                         )}
 
                         {(freeTrans.translatedExplanation || q.explanation) && (
-                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                            <strong className="text-[#9A3412]">Giải thích: </strong>
-                            {freeTrans.translatedExplanation || q.explanation}
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5">
+                            <strong className="text-[#9A3412] block">Giải thích:</strong>
+                            <FormattedExamText
+                              text={freeTrans.translatedExplanation || q.explanation}
+                            />
                           </div>
                         )}
 
@@ -1605,18 +1615,18 @@ export const ScoreReport: React.FC<ScoreReportProps> = ({
                           </span>
                         </div>
                         {q.explanation && (
-                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                            <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
-                            {q.explanation}
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5">
+                            <strong className="text-[#9A3412] block">Giải thích có sẵn:</strong>
+                            <FormattedExamText text={q.explanation} />
                           </div>
                         )}
                       </div>
                     ) : (
                       <div translate="no" className="notranslate space-y-3">
                         {q.explanation && (
-                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed">
-                            <strong className="text-[#9A3412]">Giải thích có sẵn: </strong>
-                            {q.explanation}
+                          <div className="bg-amber-50/80 border-l-4 border-[#FF9900] rounded-r p-3.5 text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5">
+                            <strong className="text-[#9A3412] block">Giải thích có sẵn:</strong>
+                            <FormattedExamText text={q.explanation} />
                           </div>
                         )}
 

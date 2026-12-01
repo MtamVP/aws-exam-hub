@@ -760,8 +760,30 @@ function verifySaaDataIntegrity() {
       }
       check.ok(validDomains.has(q.domain), `${exam.id} Q${q.number} canonical domain: ${q.domain}`);
       check.ok(q.explanation.trim().length > 0, `${exam.id} Q${q.number} has explanation`);
+
+      const allText = `${q.prompt}\n${q.options.map((o) => o.text).join('\n')}\n${q.explanation}`;
+      check.ok(
+        !/\b(?:Cross-\s+Region|on-\s+premises|cost-\s+effective|Zone-\s+IA|read-\s+only|client-\s+side)\b/.test(
+          allText,
+        ),
+        `${exam.id} Q${q.number} free of PDF hyphen-wrap breaks`,
+      );
+      check.ok(
+        !/\b(?:con\s+guration|con\s+gure|speci\s+c|a\s+nity|noti\s+cation|e\s+cient|tra\s+c)\b/i.test(
+          allText,
+        ),
+        `${exam.id} Q${q.number} free of space-ligature corruption`,
+      );
     });
   }
+
+  const quiz01 = saaExams.find((e) => e.id === 'saa-c03-quiz-01');
+  check.ok(
+    quiz01 &&
+      quiz01.questions[57].prompt.includes('```json') &&
+      quiz01.questions[57].options[1].text.includes('```json'),
+    'IAM Policy quiz questions preserve fenced ```json blocks',
+  );
 
   const lessons = JSON.parse(fs.readFileSync(lessonsPath, 'utf8')) as LearnLesson[];
   check.ok(lessons.length >= 45, `Expected >= 45 SAA learn lessons, got ${lessons.length}`);
@@ -771,6 +793,18 @@ function verifySaaDataIntegrity() {
   check.ok(
     handbookLessons.length >= 15,
     `Expected >= 15 handbook section lessons, got ${handbookLessons.length}`,
+  );
+  const handbookTableCount = handbookLessons.reduce(
+    (sum, l) => sum + (l.content.match(/^\| ---/gm)?.length ?? 0),
+    0,
+  );
+  check.ok(
+    handbookTableCount >= 10,
+    `Expected >= 10 reconstructed GFM tables in handbook lessons, got ${handbookTableCount}`,
+  );
+  check.ok(
+    handbookLessons.some((l) => l.content.includes('**') && l.content.includes('\n- ')),
+    'Handbook lessons include formatted bold labels & Markdown bullets',
   );
   check.ok(
     lessons.some((l) => l.id === 'saa-md-l-quyet-dinh-nhanh'),
@@ -786,10 +820,14 @@ function verifySaaDataIntegrity() {
     check.ok(lesson.title.trim().length > 0);
     check.ok(lesson.content.trim().length > 100, `Lesson ${lesson.id} content non-trivial`);
     check.ok(!/[\uE000-\uF8FF]/.test(lesson.content), `Lesson ${lesson.id} free of PUA chars`);
+    check.ok(
+      !/^Trang\s+\d+\s*\/\s*37/m.test(lesson.content),
+      `Lesson ${lesson.id} free of raw PDF page footers`,
+    );
   }
 
   console.log(
-    `✔ SAA-C03 verified datasets checked (${saaExams.length} exams / ${totalSaaQuestions} Qs, ${lessons.length} theory sections)`,
+    `✔ SAA-C03 verified datasets checked (${saaExams.length} exams / ${totalSaaQuestions} Qs, ${lessons.length} theory sections, ${handbookTableCount} handbook tables)`,
   );
 }
 

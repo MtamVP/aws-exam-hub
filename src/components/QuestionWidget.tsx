@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { ExamQuestion, UserAnswer } from '../types/exam';
+import { FormattedExamText } from './FormattedExamText';
 
 interface QuestionWidgetProps {
   question: ExamQuestion;
@@ -102,15 +103,15 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
                   {visualLetter}.
                 </span>
                 <span
-                  className={
+                  className={`flex-1 min-w-0 ${
                     isStruck
                       ? 'line-through text-slate-400'
                       : darkMode
                         ? 'text-slate-100'
                         : 'text-[#16191F]'
-                  }
+                  }`}
                 >
-                  {opt.text}
+                  <FormattedExamText text={opt.text} darkMode={darkMode} compact />
                 </span>
               </div>
 
@@ -227,15 +228,15 @@ export const QuestionWidget: React.FC<QuestionWidgetProps> = ({
                     {visualLetter}.
                   </span>
                   <span
-                    className={
+                    className={`flex-1 min-w-0 ${
                       isStruck
                         ? 'line-through text-slate-400'
                         : darkMode
                           ? 'text-slate-100'
                           : 'text-[#16191F]'
-                    }
+                    }`}
                   >
-                    {opt.text}
+                    <FormattedExamText text={opt.text} darkMode={darkMode} compact />
                   </span>
                 </div>
 

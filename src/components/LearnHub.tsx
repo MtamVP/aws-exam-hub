@@ -316,52 +316,97 @@ export const LearnHub: React.FC<LearnHubProps> = ({
   return (
     <div ref={contentTopRef} className="space-y-4">
       {/* Top Track Navigation Header */}
-      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setSelectedTrackId(null)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Các thẻ chứng chỉ</span>
-          </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-[#232F3E] text-white font-mono text-[11px] font-bold">
-                {selectedTrack.code}
-              </span>
-              <h2 className="text-sm sm:text-base font-extrabold text-[#16191F]">
-                {selectedTrack.title}
-              </h2>
+      <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setSelectedTrackId(null)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Các thẻ chứng chỉ</span>
+            </button>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-[#232F3E] text-white font-mono text-[11px] font-bold">
+                  {selectedTrack.code}
+                </span>
+                <h2 className="text-sm sm:text-base font-extrabold text-[#16191F]">
+                  {selectedTrack.title}
+                </h2>
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
+                <span>
+                  Tiến độ: <strong className="text-emerald-700">{completedCount}</strong> /{' '}
+                  {lessons.length || selectedTrack.lessonCount} bài đã học ({progressPct}%)
+                </span>
+                <span className="hidden sm:inline-block w-28 h-1.5 bg-slate-200 rounded-full overflow-hidden align-middle">
+                  <span
+                    className="block h-full bg-emerald-500 rounded-full transition-all"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </span>
+              </div>
             </div>
-            <div className="text-xs text-slate-500 mt-0.5">
-              Tiến độ: <strong className="text-emerald-700">{completedCount}</strong> /{' '}
-              {lessons.length || selectedTrack.lessonCount} bài đã học ({progressPct}%)
-            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowMobileNav((v) => !v)}
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Danh sách bài ({filteredLessons.length})</span>
+            </button>
+            {selectedTrack.linkedExamCode && (
+              <button
+                type="button"
+                onClick={() => onGoToCertExams(selectedTrack.linkedExamCode!)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs font-extrabold cursor-pointer transition"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Làm đề thi thử {selectedTrack.code} (65 câu)</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowMobileNav((v) => !v)}
-            className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
-          >
-            <List className="w-3.5 h-3.5" />
-            <span>Danh sách bài ({filteredLessons.length})</span>
-          </button>
-          {selectedTrack.linkedExamCode && (
+        {/* Quick Horizontal Group Jump Bar */}
+        {selectedTrack.groups.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pt-2.5 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => onGoToCertExams(selectedTrack.linkedExamCode!)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-xs font-extrabold cursor-pointer transition"
+              onClick={() => setGroupFilter('ALL')}
+              className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition ${
+                groupFilter === 'ALL'
+                  ? 'bg-[#232F3E] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
             >
-              <Play className="w-3.5 h-3.5" />
-              <span>Làm đề thi thử {selectedTrack.code} (65 câu)</span>
+              Tất cả ({lessons.length})
             </button>
-          )}
-        </div>
+            {selectedTrack.groups.map((grp) => (
+              <button
+                key={grp}
+                type="button"
+                onClick={() => {
+                  setGroupFilter(grp);
+                  const firstInGroup = lessons.find((l) => l.group === grp);
+                  if (firstInGroup) setActiveLessonId(firstInGroup.id);
+                }}
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 cursor-pointer transition ${
+                  groupFilter === grp
+                    ? 'bg-[#0073BB] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {grp}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {loadingTrackId === selectedTrack.id ? (

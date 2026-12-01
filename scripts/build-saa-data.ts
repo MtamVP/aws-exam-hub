@@ -164,6 +164,93 @@ function fixPdfNullLigatures(input: string): string {
   return out;
 }
 
+/**
+ * Fixes hyphenated words split across line wraps in PDF extractions (e.g. "Cross- Region" -> "Cross-Region")
+ * while keeping suspended hyphens before "and" / "or" / "including" untouched.
+ */
+function fixPdfHyphenWraps(input: string): string {
+  const suspendedNext = new Set(['and', 'or', 'to', 'for', 'with', 'including', 'based']);
+  return input.replace(/([A-Za-z0-9]+)-\s+([A-Za-z0-9]+)/g, (full, left: string, right: string) => {
+    const lLower = left.toLowerCase();
+    const rLower = right.toLowerCase();
+    if (lLower === 'ans' || suspendedNext.has(rLower)) {
+      return full;
+    }
+    return `${left}-${right}`;
+  });
+}
+
+/**
+ * Repairs copy-pasted PDF space-ligatures inside AWS SAA-03 Solution.txt
+ * (e.g. "con guration" -> "configuration", "speci c" -> "specific", "a nity" -> "affinity").
+ */
+function fixSolutionSpaceLigatures(input: string): string {
+  const rules: Array<[RegExp, string]> = [
+    [/\bCon\s+gurations?\b/g, (m) => (m.endsWith('s') ? 'Configurations' : 'Configuration') as string],
+    [/\bcon\s+gurations?\b/g, (m) => (m.endsWith('s') ? 'configurations' : 'configuration') as string],
+    [/\bCon\s+gur(e|ed|ing)\b/g, 'Configur$1'],
+    [/\bcon\s+gur(e|ed|ing)\b/g, 'configur$1'],
+    [/\bSpeci\s+(c|cally|ed|es|fying)\b/g, 'Specifi$1'],
+    [/\bspeci\s+(c|cally|ed|es|fying)\b/g, 'specifi$1'],
+    [/\bNoti\s+(cation|cations|ed|es|ying)\b/g, 'Notifi$1'],
+    [/\bnoti\s+(cation|cations|ed|es|ying)\b/g, 'notifi$1'],
+    [/\bCerti\s+(cate|cates|ed|cation)\b/g, 'Certifi$1'],
+    [/\bcerti\s+(cate|cates|ed|cation)\b/g, 'certifi$1'],
+    [/\bIdenti\s+(ed|es|fying|cation|able)\b/g, 'Identifi$1'],
+    [/\bidenti\s+(ed|es|fying|cation|able)\b/g, 'identifi$1'],
+    [/\bModi\s+(ed|es|fying|cation)\b/g, 'Modifi$1'],
+    [/\bmodi\s+(ed|es|fying|cation)\b/g, 'modifi$1'],
+    [/\bVeri\s+(ed|es|fying|cation)\b/g, 'Verifi$1'],
+    [/\bveri\s+(ed|es|fying|cation)\b/g, 'verifi$1'],
+    [/\bTra\s+c\b/g, 'Traffic'],
+    [/\btra\s+c\b/g, 'traffic'],
+    [/\bPro\s+(le|les)\b/g, 'Profi$1'],
+    [/\bpro\s+(le|les)\b/g, 'profi$1'],
+    [/\bA\s+(nity|liate|rm)\b/g, 'Affi$1'],
+    [/\ba\s+(nity|liate|rm)\b/g, 'affi$1'],
+    [/\bDi\s+(er|ers|erent|erence|erences|cult|culty)\b/g, 'Diff$1'],
+    [/\bdi\s+(er|ers|erent|erence|erences|cult|culty)\b/g, 'diff$1'],
+    [/\bE\s+(cient|ciently|ciency|ect|ects|ective|ectively|ort|orts)\b/g, 'Eff$1'],
+    [/\be\s+(cient|ciently|ciency|ect|ects|ective|ectively|ort|orts)\b/g, 'eff$1'],
+    [/\bSu\s+(cient|ciently)\b/g, 'Suffi$1'],
+    [/\bsu\s+(cient|ciently)\b/g, 'suffi$1'],
+    [/\bBu\s+(er|ers|ered|ering)\b/g, 'Buff$1'],
+    [/\bbu\s+(er|ers|ered|ering)\b/g, 'buff$1'],
+    [/\bO\s+(ce|ces|cer|cial|cially|er|ers|ered|ering|oad|oads|oading|ine)\b/g, 'Off$1'],
+    [/\bo\s+(ce|ces|cer|cial|cially|er|ers|ered|ering|oad|oads|oading|ine)\b/g, 'off$1'],
+    [/\bWork\s+ow(s)?\b/g, 'Workflow$1'],
+    [/\bwork\s+ow(s)?\b/g, 'workflow$1'],
+    [/\bData\s+ow(s)?\b/g, 'Dataflow$1'],
+    [/\bdata\s+ow(s)?\b/g, 'dataflow$1'],
+    [/\bFinanc(e|ial|ially)\b/g, 'Financ$1'],
+    [/\bFi\s+(le|les|lter|lters|ltered|ltering|rst|nd|nds|nding|ndings|nancial|rewall|rewalls|eld|elds|ve|x|xes)\b/g, 'Fi$1'],
+    [/\bfi\s+(le|les|lter|lters|ltered|ltering|rst|nd|nds|nding|ndings|nancial|rewall|rewalls|eld|elds|ve|x|xes)\b/g, 'fi$1'],
+    [/\bDe\s+(ne|nes|ned|ning|nition)\b/g, 'Defi$1'],
+    [/\bde\s+(ne|nes|ned|ning|nition)\b/g, 'defi$1'],
+    [/\bPre\s+(x|xes)\b/g, 'Prefi$1'],
+    [/\bpre\s+(x|xes)\b/g, 'prefi$1'],
+    [/\bRe\s+(ect|ects|ecting|ection)\b/g, 'Refl$1'],
+    [/\bre\s+(ect|ects|ecting|ection)\b/g, 'refl$1'],
+    [/\bCon\s+(dential|dentiality|rm|rms|rmed)\b/g, 'Confi$1'],
+    [/\bcon\s+(dential|dentiality|rm|rms|rmed)\b/g, 'confi$1'],
+    [/\bCon\s+(ict|icts|icting)\b/g, 'Confl$1'],
+    [/\bcon\s+(ict|icts|icting)\b/g, 'confl$1'],
+    [/\b(\w+)\s+guration\b/gi, '$1figuration'],
+    [/\b(\w+)\s+cation\b/gi, '$1fication'],
+    [/\b(\w+)\s+nity\b/gi, '$1ffinity'],
+  ] as unknown as Array<[RegExp, string]>;
+
+  let out = input;
+  for (const [re, rep] of rules) {
+    if (typeof rep === 'function') {
+      out = out.replace(re, rep as unknown as (substring: string) => string);
+    } else {
+      out = out.replace(re, rep);
+    }
+  }
+  return fixPdfHyphenWraps(out);
+}
+
 function normalizeWords(text: string): string[] {
   return text
     .toLowerCase()
@@ -296,6 +383,8 @@ function mapDomainLabel(rawTopic: string): string {
 /**
  * ---------------------------------------------------------------------------
  * PART A: THEORY LESSONS BUILDER (LyThuyetAWSSAAC03.pdf + aws-saa-c03-main/)
+ *   Uses font semantics (Bold/ExtraBold/Italic/Mono) & X/Y geometry to
+ *   reconstruct real GFM Markdown tables, headings, nested bullets, and code.
  * ---------------------------------------------------------------------------
  */
 function decodePdfPua(s: string): string {
@@ -315,47 +404,482 @@ function decodePdfPua(s: string): string {
   return out;
 }
 
-function formatHandbookMarkdown(rawBody: string): string {
-  const lines = rawBody.split('\n').map((l) => l.trimEnd());
-  const out: string[] = [];
+interface PdfStyledRun {
+  x: number;
+  endX: number;
+  y: number;
+  h: number;
+  str: string;
+  bold: boolean;
+  extraBold: boolean;
+  italic: boolean;
+  mono: boolean;
+}
 
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
-      continue;
-    }
+interface PdfSegment {
+  x: number;
+  endX: number;
+  runs: PdfStyledRun[];
+  plain: string;
+}
 
-    // Numbered subheadings inside a section (e.g. "1. Hạ tầng toàn cầu...")
-    if (/^\d+\.\s+[A-ZÀ-ỸĂÂĐÊÔƠƯ]/.test(trimmed) && trimmed.length <= 120) {
-      out.push('');
-      out.push(`### ${trimmed}`);
-      out.push('');
-      continue;
-    }
+interface PdfVisualRow {
+  y: number;
+  minX: number;
+  maxEndX: number;
+  maxH: number;
+  runs: PdfStyledRun[];
+  segments: PdfSegment[];
+  plain: string;
+}
 
-    // Bullet-like symbols from PDF
-    if (/^[•▪●]\s*/.test(trimmed)) {
-      out.push(`- ${trimmed.replace(/^[•▪●]\s*/, '')}`);
-      continue;
-    }
+function formatRunsToMarkdown(runs: PdfStyledRun[]): string {
+  if (runs.length === 0) return '';
 
-    // Join soft line-wrapped prose nicely when appropriate
-    if (
-      out.length > 0 &&
-      out[out.length - 1] !== '' &&
-      !out[out.length - 1].startsWith('#') &&
-      !out[out.length - 1].startsWith('- ') &&
-      !out[out.length - 1].startsWith('|') &&
-      !/[:.!?]$/.test(out[out.length - 1])
+  // Merge adjacent runs that have the same visual inline style
+  interface StyledSpan {
+    text: string;
+    bold: boolean;
+    italic: boolean;
+    mono: boolean;
+  }
+
+  const spans: StyledSpan[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (!r.str) continue;
+    const prevRun = i > 0 ? runs[i - 1] : null;
+    const gap = prevRun ? r.x - prevRun.endX : 0;
+    const needsSpace =
+      prevRun &&
+      gap > 2.2 &&
+      !prevRun.str.endsWith(' ') &&
+      !r.str.startsWith(' ') &&
+      !/^[,.;:!?)\]]/.test(r.str);
+
+    const text = (needsSpace ? ' ' : '') + r.str;
+    const bold = r.bold && !r.mono;
+    const italic = r.italic && !r.bold && !r.mono;
+    const mono = r.mono;
+
+    const last = spans[spans.length - 1];
+    if (last && last.bold === bold && last.italic === italic && last.mono === mono) {
+      last.text += text;
+    } else if (
+      last &&
+      !text.trim()
     ) {
-      out[out.length - 1] = `${out[out.length - 1]} ${trimmed}`;
+      // Attach pure whitespace to previous span or keep outside markers below
+      last.text += text;
     } else {
-      out.push(trimmed);
+      spans.push({ text, bold, italic, mono });
     }
   }
 
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  let result = '';
+  for (const sp of spans) {
+    const leadMatch = /^(\s*)([\s\S]*?)(\s*)$/.exec(sp.text);
+    if (!leadMatch) continue;
+    const lead = leadMatch[1];
+    const core = leadMatch[2];
+    const trail = leadMatch[3];
+    if (!core) {
+      result += sp.text;
+      continue;
+    }
+    if (sp.mono) {
+      const cleanCode = core.replace(/`/g, "'");
+      result += `${lead}\`${cleanCode}\`${trail}`;
+    } else if (sp.bold) {
+      result += `${lead}**${core}**${trail}`;
+    } else if (sp.italic && core.length > 2) {
+      result += `${lead}*${core}*${trail}`;
+    } else {
+      result += sp.text;
+    }
+  }
+
+  // Merge accidental adjacent bold markers like "**foo** **bar**" when trivial or keep clean spacing
+  return result
+    .replace(/\*\*\s*\*\*/g, ' ')
+    .replace(/`\s+`/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function splitRunsIntoSegments(runs: PdfStyledRun[], gapThreshold = 14): PdfSegment[] {
+  if (runs.length === 0) return [];
+  const segs: PdfSegment[] = [];
+  let curRuns: PdfStyledRun[] = [runs[0]];
+
+  for (let i = 1; i < runs.length; i++) {
+    const prev = curRuns[curRuns.length - 1];
+    const curr = runs[i];
+    if (curr.x - prev.endX >= gapThreshold) {
+      const plain = formatPlainRuns(curRuns);
+      segs.push({
+        x: curRuns[0].x,
+        endX: prev.endX,
+        runs: curRuns,
+        plain,
+      });
+      curRuns = [curr];
+    } else {
+      curRuns.push(curr);
+    }
+  }
+
+  const lastPrev = curRuns[curRuns.length - 1];
+  segs.push({
+    x: curRuns[0].x,
+    endX: lastPrev.endX,
+    runs: curRuns,
+    plain: formatPlainRuns(curRuns),
+  });
+  return segs;
+}
+
+function formatPlainRuns(runs: PdfStyledRun[]): string {
+  let out = '';
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    if (
+      i > 0 &&
+      r.x - runs[i - 1].endX > 2.2 &&
+      !runs[i - 1].str.endsWith(' ') &&
+      !r.str.startsWith(' ') &&
+      !/^[,.;:!?)\]]/.test(r.str)
+    ) {
+      out += ' ';
+    }
+    out += r.str;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function clusterColumnAnchors(multiColRows: PdfVisualRow[]): number[] {
+  const xs: number[] = [];
+  for (const row of multiColRows) {
+    if (row.segments.length >= 2) {
+      for (const s of row.segments) xs.push(s.x);
+    }
+  }
+  xs.sort((a, b) => a - b);
+
+  const clusters: number[][] = [];
+  for (const x of xs) {
+    const last = clusters[clusters.length - 1];
+    if (!last || x - last[0] > 32) {
+      clusters.push([x]);
+    } else {
+      last.push(x);
+    }
+  }
+
+  // Filter out sparse spurious clusters (< 2 hits) unless there are only 2 clusters
+  const anchors = clusters
+    .filter((c) => c.length >= 2 || clusters.length <= 3)
+    .map((c) => c.reduce((s, v) => s + v, 0) / c.length);
+
+  return anchors;
+}
+
+function buildMarkdownTableFromBlock(blockRows: PdfVisualRow[]): string[] | null {
+  const multiRows = blockRows.filter((r) => r.segments.length >= 2);
+  if (multiRows.length < 2) return null;
+
+  const colAnchors = clusterColumnAnchors(multiRows);
+  if (colAnchors.length < 2 || colAnchors.length > 6) return null;
+
+  // Map each row's segments into columns [0 .. K-1]
+  const K = colAnchors.length;
+  const assignCol = (x: number): number => {
+    let bestCol = 0;
+    for (let c = 1; c < K; c++) {
+      // Segment belongs to column c if its start is close to colAnchors[c]
+      const midpoint = (colAnchors[c - 1] + colAnchors[c]) / 2;
+      if (x >= midpoint - 8 || Math.abs(x - colAnchors[c]) < 18) {
+        bestCol = c;
+      }
+    }
+    return bestCol;
+  };
+
+  interface RawTableLine {
+    y: number;
+    cells: string[];
+  }
+
+  const lineEntries: RawTableLine[] = blockRows.map((row) => {
+    const cellRuns: PdfStyledRun[][] = Array.from({ length: K }, () => []);
+    for (const seg of row.segments) {
+      const col = assignCol(seg.x);
+      cellRuns[col].push(...seg.runs);
+    }
+    return {
+      y: row.y,
+      cells: cellRuns.map((cr) => formatRunsToMarkdown(cr).replace(/\|/g, '\\|')),
+    };
+  });
+
+  if (lineEntries.length < 2) return null;
+
+  // Logical row merging:
+  // Row 0 is the table header; if line 1 wraps part of the header (empty col 0 and Δy <= 17), merge into header.
+  const logicalRows: string[][] = [lineEntries[0].cells.slice()];
+  let startBodyIdx = 1;
+  if (
+    lineEntries.length > 1 &&
+    !lineEntries[1].cells[0] &&
+    lineEntries[0].y - lineEntries[1].y <= 17.5
+  ) {
+    for (let c = 0; c < K; c++) {
+      if (lineEntries[1].cells[c]) {
+        logicalRows[0][c] = logicalRows[0][c]
+          ? `${logicalRows[0][c]} ${lineEntries[1].cells[c]}`
+          : lineEntries[1].cells[c];
+      }
+    }
+    startBodyIdx = 2;
+  }
+
+  // Merge body lines that wrap inside the same cell (dy <= 17.5px) vs start a new logical row (dy >= 18px)
+  for (let i = startBodyIdx; i < lineEntries.length; i++) {
+    const prevLine = lineEntries[i - 1];
+    const currLine = lineEntries[i];
+    const dy = prevLine.y - currLine.y;
+
+    const currentLogical = logicalRows[logicalRows.length - 1];
+    const isContinuation = logicalRows.length > 1 && dy <= 17.5;
+
+    if (isContinuation) {
+      for (let c = 0; c < K; c++) {
+        if (currLine.cells[c]) {
+          currentLogical[c] = currentLogical[c]
+            ? `${currentLogical[c]} ${currLine.cells[c]}`
+            : currLine.cells[c];
+        }
+      }
+    } else {
+      logicalRows.push(currLine.cells.slice());
+    }
+  }
+
+  if (logicalRows.length < 2) return null;
+
+  // Strip completely empty columns if any
+  const nonEmptyCols = Array.from({ length: K }, (_, c) => c).filter((c) =>
+    logicalRows.some((r) => Boolean(r[c])),
+  );
+  if (nonEmptyCols.length < 2) return null;
+
+  const cleanCell = (s: string) =>
+    s
+      .replace(/\*\*\s*\*\*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || '—';
+
+  const headerRow = `| ${nonEmptyCols.map((c) => cleanCell(logicalRows[0][c])).join(' | ')} |`;
+  const sepRow = `| ${nonEmptyCols.map(() => '---').join(' | ')} |`;
+  const bodyRows = logicalRows
+    .slice(1)
+    .map((r) => `| ${nonEmptyCols.map((c) => cleanCell(r[c])).join(' | ')} |`);
+
+  return ['', headerRow, sepRow, ...bodyRows, ''];
+}
+
+function pageRowsToMarkdownLines(rows: PdfVisualRow[]): string[] {
+  const out: string[] = [];
+
+  const isHeadingRow = (r: PdfVisualRow): boolean =>
+    (r.maxH >= 11.4 && r.minX <= 58 && r.segments.length <= 2) ||
+    /^Section\s+\d+(?:[\s,&–-]+\d+)*\s*:/i.test(r.plain);
+
+  // Compute median line spacing & check multi-column sequences for tables
+  let i = 0;
+  let lastY: number | null = null;
+  let lastBlockKind: 'heading' | 'bullet' | 'subbullet' | 'para' | 'table' | 'code' | null = null;
+
+  while (i < rows.length) {
+    const r = rows[i];
+
+    // Check if row `i` starts a table block (>= 2 multi-segment rows nearby matching anchors)
+    if (!isHeadingRow(r) && r.segments.length >= 2 && r.minX <= 120) {
+      // Peek ahead to find contiguous table rows
+      let endIdx = i;
+      let multiCount = r.segments.length >= 2 ? 1 : 0;
+
+      for (let j = i + 1; j < rows.length; j++) {
+        const nextRow = rows[j];
+        const dy = rows[j - 1].y - nextRow.y;
+        if (dy > 38) break;
+        if (isHeadingRow(nextRow)) break;
+        // Stop table if a full-width narrative paragraph line at left margin starts cleanly after a gap
+        if (
+          nextRow.segments.length === 1 &&
+          nextRow.minX <= 54 &&
+          nextRow.maxEndX > 460 &&
+          dy >= 17
+        ) {
+          break;
+        }
+        // Keep indented bullet rows out of tables if they have only 1 segment at bullet margin without col2
+        if (nextRow.segments.length >= 2) {
+          multiCount++;
+          endIdx = j;
+        } else if (nextRow.minX >= 100 || (dy <= 16.5 && nextRow.segments[0].endX <= 490)) {
+          endIdx = j;
+        } else {
+          break;
+        }
+      }
+
+      if (multiCount >= 2 && endIdx - i >= 2) {
+        const tableLines = buildMarkdownTableFromBlock(rows.slice(i, endIdx + 1));
+        if (tableLines) {
+          out.push(...tableLines);
+          lastY = rows[endIdx].y;
+          lastBlockKind = 'table';
+          i = endIdx + 1;
+          continue;
+        }
+      }
+    }
+
+    const dy = lastY !== null ? lastY - r.y : 20;
+
+    // 1. Section Heading (Top-level Section X: Title)
+    if (/^Section\s+\d+(?:[\s,&–-]+\d+)*\s*:/i.test(r.plain) || (r.maxH >= 14 && r.minX <= 58)) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      out.push(`# ${r.plain}`);
+      out.push('');
+      lastY = r.y;
+      lastBlockKind = 'heading';
+      i++;
+      continue;
+    }
+
+    // 2. Subsection Heading (1. Title, 2. Title, or h >= 11.4 bold)
+    if (
+      (r.maxH >= 11.4 && r.minX <= 58) ||
+      (/^\d+\.\s+[A-ZÀ-ỸĂÂĐÊÔƠƯ]/.test(r.plain) && r.minX <= 62 && r.plain.length <= 125)
+    ) {
+      if (lastBlockKind === 'heading' && dy <= 18 && out.length >= 2 && out[out.length - 2].startsWith('## ')) {
+        // Wrapped 2-line subsection heading
+        out[out.length - 2] = `${out[out.length - 2]} ${r.plain}`;
+      } else {
+        if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+        out.push(`## ${r.plain}`);
+        out.push('');
+      }
+      lastY = r.y;
+      lastBlockKind = 'heading';
+      i++;
+      continue;
+    }
+
+    // Format inline runs (Bold / Italic / Mono)
+    const mdText = formatRunsToMarkdown(r.runs)
+      .replace(/^[•▪●]\s*/, '')
+      .trim();
+
+    if (!mdText) {
+      lastY = r.y;
+      i++;
+      continue;
+    }
+
+    // 3. Pure monospace command block
+    const isAllMono =
+      r.runs.every((run) => run.mono || !run.str.trim()) && r.runs.some((run) => run.mono);
+    if (isAllMono) {
+      if (lastBlockKind === 'code' && out.length > 0 && out[out.length - 1] === '```') {
+        out.pop();
+        out.push(r.plain);
+        out.push('```');
+      } else {
+        if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+        out.push('```bash');
+        out.push(r.plain);
+        out.push('```');
+      }
+      lastY = r.y;
+      lastBlockKind = 'code';
+      i++;
+      continue;
+    }
+
+    const startsWithBoldLead = /^\*\*[^*]+:\*\*/.test(mdText);
+
+    // 4. Nested Sub-bullet (x >= 74)
+    if (r.minX >= 74) {
+      const canJoinSub =
+        lastBlockKind === 'subbullet' &&
+        dy <= 17.5 &&
+        !startsWithBoldLead &&
+        !/^[•▪●]/.test(r.plain);
+      if (canJoinSub) {
+        out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
+      } else {
+        out.push(`  - ${mdText}`);
+      }
+      lastY = r.y;
+      lastBlockKind = 'subbullet';
+      i++;
+      continue;
+    }
+
+    // 5. Primary Bullet (x in 56..73, or bullet marker)
+    if (r.minX >= 56 || /^[•▪●]\s*/.test(r.plain)) {
+      const canJoinBullet =
+        lastBlockKind === 'bullet' &&
+        dy <= 17.5 &&
+        !startsWithBoldLead &&
+        !/^[•▪●]/.test(r.plain);
+      if (canJoinBullet) {
+        out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
+      } else {
+        out.push(`- ${mdText}`);
+      }
+      lastY = r.y;
+      lastBlockKind = 'bullet';
+      i++;
+      continue;
+    }
+
+    // 6. Regular Body Paragraph (x < 56)
+    const isCallout = /^\*\*(?:Lưu ý|Nguyên tắc vàng|Mẹo thi|Trọng tâm|Cảnh báo|Quy tắc vàng|Tóm tắt nhanh)[^*]*:\*\*/i.test(
+      mdText,
+    );
+    const canJoinPara =
+      lastBlockKind === 'para' &&
+      dy <= 18.5 &&
+      !startsWithBoldLead &&
+      !isCallout;
+
+    if (canJoinPara && out.length > 0) {
+      out[out.length - 1] = `${out[out.length - 1]} ${mdText}`;
+    } else {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      out.push(isCallout ? `> ${mdText}` : mdText);
+    }
+    lastY = r.y;
+    lastBlockKind = 'para';
+    i++;
+  }
+
+  return out;
+}
+
+function finalizeSectionMarkdown(rawLines: string[]): string {
+  // Post-process across page breaks and merge wrapped bold/code spans cleanly
+  const joined = rawLines
+    .join('\n')
+    .replace(/\*\* +\*\*/g, ' ')
+    .replace(/` +`/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return fixPdfHyphenWraps(joined);
 }
 
 function inferDomainTag(text: string): string | undefined {
@@ -393,7 +917,7 @@ function inferDomainTag(text: string): string | undefined {
 async function buildTheoryLessons(): Promise<LearnLesson[]> {
   const lessons: LearnLesson[] = [];
 
-  // 1. Parse learn/LyThuyetAWSSAAC03.pdf
+  // 1. Parse learn/LyThuyetAWSSAAC03.pdf with geometry & font styles
   const theoryPdfPath = path.join(ROOT, 'learn', 'LyThuyetAWSSAAC03.pdf');
   const pdfBytes = new Uint8Array(fs.readFileSync(theoryPdfPath));
   const pdfDoc = await pdfjsLib.getDocument({
@@ -402,37 +926,114 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
     isEvalSupported: false,
   }).promise;
 
-  const pageTexts: string[] = [];
-  for (let p = 1; p <= pdfDoc.numPages; p++) {
+  const fontMetaCache = new Map<
+    string,
+    { bold: boolean; extraBold: boolean; italic: boolean; mono: boolean }
+  >();
+
+  const allMdLines: string[] = [];
+
+  // Pages 2..numPages contain Bảng Kiểm định & Sections 1..28 (Page 1 is cover + TOC)
+  for (let p = 2; p <= pdfDoc.numPages; p++) {
     const page = await pdfDoc.getPage(p);
+    await page.getOperatorList();
     const tc = await page.getTextContent();
-    let pageStr = '';
-    let lastY: number | null = null;
+
+    for (const fn of Object.keys(tc.styles)) {
+      if (!fontMetaCache.has(fn)) {
+        let fontRealName = '';
+        try {
+          const obj = page.commonObjs.get(fn) as { name?: string } | undefined;
+          fontRealName = obj?.name ?? '';
+        } catch {
+          fontRealName = '';
+        }
+        const fam = tc.styles[fn]?.fontFamily ?? '';
+        fontMetaCache.set(fn, {
+          extraBold: /ExtraBold|Black/i.test(fontRealName),
+          bold: /Bold|ExtraBold|SemiBold|Black/i.test(fontRealName),
+          italic: /Italic|Oblique/i.test(fontRealName),
+          mono: /Mono|Courier|Code/i.test(fontRealName) || fam === 'monospace',
+        });
+      }
+    }
+
+    const runs: PdfStyledRun[] = [];
     for (const item of tc.items) {
       if (!('str' in item)) continue;
-      const y = Math.round(item.transform[5]);
-      if (lastY !== null && Math.abs(y - lastY) > 3) pageStr += '\n';
-      pageStr += decodePdfPua(item.str);
-      lastY = y;
+      const decoded = decodePdfPua(item.str);
+      if (!decoded) continue;
+      const x = item.transform[4];
+      const y = item.transform[5];
+      // Skip running footer/header ("Trang X / 37", "Sổ tay Lý thuyết...")
+      if (y <= 38) continue;
+
+      const meta = fontMetaCache.get(item.fontName) ?? {
+        bold: false,
+        extraBold: false,
+        italic: false,
+        mono: false,
+      };
+      runs.push({
+        x,
+        endX: x + (item.width ?? 0),
+        y,
+        h: item.height ?? 10,
+        str: decoded,
+        bold: meta.bold,
+        extraBold: meta.extraBold,
+        italic: meta.italic,
+        mono: meta.mono,
+      });
     }
-    // Strip running header
-    pageStr = pageStr
-      .replace(/^Trang\s+\d+\s*\/\s*\d+\s*(?:Sổ tay Lý thuyết[^\n]*)?\n?/gm, '')
-      .trim();
-    pageTexts.push(pageStr);
+
+    // Group runs into visual rows sorted top-to-bottom (y desc) & left-to-right (x asc)
+    runs.sort((a, b) => b.y - a.y || a.x - b.x);
+    const visualRows: PdfVisualRow[] = [];
+    for (const run of runs) {
+      if (!run.str.trim() && visualRows.length > 0) continue;
+      const lastRow = visualRows[visualRows.length - 1];
+      if (!lastRow || Math.abs(lastRow.y - run.y) > 3.5) {
+        visualRows.push({
+          y: run.y,
+          minX: run.x,
+          maxEndX: run.endX,
+          maxH: run.h,
+          runs: [run],
+          segments: [],
+          plain: '',
+        });
+      } else {
+        lastRow.runs.push(run);
+        lastRow.minX = Math.min(lastRow.minX, run.x);
+        lastRow.maxEndX = Math.max(lastRow.maxEndX, run.endX);
+        lastRow.maxH = Math.max(lastRow.maxH, run.h);
+      }
+    }
+
+    for (const row of visualRows) {
+      row.runs.sort((a, b) => a.x - b.x);
+      row.segments = splitRunsIntoSegments(row.runs, 14);
+      row.plain = formatPlainRuns(row.runs);
+    }
+
+    const pageLines = pageRowsToMarkdownLines(visualRows);
+    allMdLines.push(...pageLines);
   }
 
-  // Pages 2..end contain Verification Table (pages 2-3) + Section 1 & 3..28
-  const bodyAll = pageTexts.slice(1).join('\n');
-  const sectionHeaderRegex = /^Section\s+(?:\d+(?:[\s,&–-]+\d+)*)\s*:[^\n]+$/gm;
-  const matches = [...bodyAll.matchAll(sectionHeaderRegex)];
+  // Split reconstructed Markdown lines into Bảng Kiểm định + Section 1..28
+  const fullHandbookMd = finalizeSectionMarkdown(allMdLines);
+  const secMatches = [
+    ...fullHandbookMd.matchAll(/^#\s+(Section\s+(?:\d+(?:[\s,&–-]+\d+)*)\s*:[^\n]+)$/gm),
+  ];
 
-  if (matches.length > 0) {
-    const preamble = bodyAll.slice(0, matches[0].index).trim();
+  if (secMatches.length > 0) {
+    const preamble = fullHandbookMd
+      .slice(0, secMatches[0].index)
+      .replace(/^#+\s*Bảng Kiểm định & Đính chính Lý thuyết \(So với bản ghi gốc\)\s*/i, '')
+      .trim();
     if (preamble.length > 100) {
-      const content = `# Bảng Kiểm định & Đính chính Lý thuyết SAA-C03\n\n${formatHandbookMarkdown(
-        preamble,
-      )}`;
+      const content = `# Bảng Kiểm định & Đính chính Lý thuyết SAA-C03\n\n${preamble}`;
       lessons.push({
         id: 'saa-hb-00',
         trackId: 'saa-c03',
@@ -448,22 +1049,22 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
       });
     }
 
-    for (let i = 0; i < matches.length; i++) {
-      const fullHeading = matches[i][0].trim();
-      const startIdx = (matches[i].index ?? 0) + matches[i][0].length;
-      const endIdx = i + 1 < matches.length ? matches[i + 1].index! : bodyAll.length;
-      const rawSectionBody = bodyAll.slice(startIdx, endIdx).trim();
-      if (!rawSectionBody) continue;
+    for (let i = 0; i < secMatches.length; i++) {
+      const fullHeading = secMatches[i][1].trim();
+      const startIdx = (secMatches[i].index ?? 0) + secMatches[i][0].length;
+      const endIdx = i + 1 < secMatches.length ? secMatches[i + 1].index! : fullHandbookMd.length;
+      const sectionBody = fullHandbookMd.slice(startIdx, endIdx).trim();
+      if (!sectionBody) continue;
 
       const secNumMatch = fullHeading.match(/^(Section\s+\d+(?:[\s,&–-]+\d+)*)\s*:\s*(.+)$/);
       const sectionNumber = secNumMatch ? secNumMatch[1].replace(/\s+/g, ' ') : fullHeading;
       const cleanTitle = secNumMatch ? secNumMatch[2].trim() : fullHeading;
-      const formattedBody = formatHandbookMarkdown(rawSectionBody);
       const firstLine =
-        formattedBody
+        sectionBody
           .split('\n')
-          .find((l) => l.trim() && !l.startsWith('#'))
-          ?.replace(/[*_`]/g, '')
+          .find((l) => l.trim() && !l.startsWith('#') && !l.startsWith('|'))
+          ?.replace(/[*_`>-]/g, '')
+          .trim()
           .slice(0, 180) ?? cleanTitle;
 
       lessons.push({
@@ -475,9 +1076,9 @@ async function buildTheoryLessons(): Promise<LearnLesson[]> {
         summary: firstLine,
         domainTag: inferDomainTag(`${cleanTitle} ${firstLine}`),
         importance: 'core',
-        estimatedMinutes: Math.max(3, Math.round(formattedBody.split(/\s+/).length / 180)),
+        estimatedMinutes: Math.max(3, Math.round(sectionBody.split(/\s+/).length / 180)),
         sourceFile: 'learn/LyThuyetAWSSAAC03.pdf',
-        content: `# ${fullHeading}\n\n${formattedBody}`,
+        content: `# ${fullHeading}\n\n${sectionBody}`,
       });
     }
   }
@@ -700,6 +1301,70 @@ function makeDomainBlueprintFromQuestions(questions: ExamQuestion[]): ExamDomain
   }));
 }
 
+function formatQuizMdPrompt(rawSection: string): string {
+  const lines = rawSection.split(/\r?\n/);
+  const parts: string[] = [];
+  let proseBuf: string[] = [];
+  let codeBuf: string[] = [];
+
+  const flushProse = () => {
+    if (proseBuf.length > 0) {
+      parts.push(proseBuf.join(' ').replace(/\s+/g, ' ').trim());
+      proseBuf = [];
+    }
+  };
+
+  const flushCode = () => {
+    if (codeBuf.length > 0) {
+      const joined = codeBuf.join('\n').trim();
+      let formatted = joined;
+      const wrapped = joined.startsWith('{') ? joined : `{\n${joined}\n}`;
+      try {
+        formatted = JSON.stringify(JSON.parse(wrapped), null, 2);
+      } catch {
+        // keep original indented lines
+      }
+      parts.push(`\`\`\`json\n${formatted}\n\`\`\``);
+      codeBuf = [];
+    }
+  };
+
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) {
+      flushCode();
+      flushProse();
+      continue;
+    }
+    const isIndentedCode = /^(?:\s{4,}|\t)/.test(line) || /^[\{\}\[\],"]/.test(t);
+    if (isIndentedCode && (codeBuf.length > 0 || /(?:"Version"|"Statement"|"Action"|"Effect"|"Resource"|\{|\[)/.test(t))) {
+      flushProse();
+      codeBuf.push(t);
+    } else {
+      flushCode();
+      proseBuf.push(t);
+    }
+  }
+  flushCode();
+  flushProse();
+
+  return decodeHtmlEntities(parts.filter(Boolean).join('\n\n'));
+}
+
+function formatQuizMdOption(rawOpt: string): string {
+  const cleaned = decodeHtmlEntities(rawOpt.replace(/<[^>]+>/g, '').trim());
+  if (cleaned.includes('{') && /"(?:Action|Effect|Resource|Statement|Version)"/.test(cleaned)) {
+    try {
+      const pretty = JSON.stringify(JSON.parse(cleaned), null, 2);
+      return `\`\`\`json\n${pretty}\n\`\`\``;
+    } catch {
+      const lines = cleaned.split(/\r?\n/).map((l) => l.trimEnd());
+      return `\`\`\`json\n${lines.join('\n')}\n\`\`\``;
+    }
+  }
+  return cleaned.replace(/\s+/g, ' ').trim();
+}
+
 function parseQuizMdExams(): { exams: Exam[]; verifiedCount: number } {
   const filePath = path.join(ROOT, 'exam', '2026-AWS-SAA-03-quiz.md');
   const raw = fs.readFileSync(filePath, 'utf8');
@@ -717,9 +1382,7 @@ function parseQuizMdExams(): { exams: Exam[]; verifiedCount: number } {
       throw new Error(`quiz.md Câu ${origNum}: missing **Lựa chọn:**`);
     }
     const headerEnd = topicMatch ? (topicMatch.index ?? 0) + topicMatch[0].length : 0;
-    const prompt = decodeHtmlEntities(
-      body.slice(headerEnd, choiceIdx).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
-    );
+    const prompt = formatQuizMdPrompt(body.slice(headerEnd, choiceIdx));
 
     const optMatches = [
       ...body.matchAll(
@@ -733,7 +1396,7 @@ function parseQuizMdExams(): { exams: Exam[]; verifiedCount: number } {
     const inputType = optMatches[0][1];
     const options: QuestionOption[] = optMatches.map((m) => ({
       id: m[2].toUpperCase(),
-      text: decodeHtmlEntities(m[3].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()),
+      text: formatQuizMdOption(m[3]),
     }));
 
     const detMatch = body.match(/\*\*Đáp án đúng:\*\*\s*([\s\S]*?)<\/details>/);
@@ -927,13 +1590,13 @@ async function parseSaaPdfBank(): Promise<Map<number, ParsedPdfBankQuestion>> {
       continue;
     }
 
-    const prompt = body.slice(0, chosenSplit[0].markerStart).trim();
+    const prompt = fixPdfHyphenWraps(body.slice(0, chosenSplit[0].markerStart).trim());
     const options: QuestionOption[] = chosenSplit.map((m, idx) => {
       const end =
         idx + 1 < chosenSplit!.length ? chosenSplit![idx + 1].markerStart : body.length;
       return {
         id: m.id,
-        text: body.slice(m.textStart, end).trim(),
+        text: fixPdfHyphenWraps(body.slice(m.textStart, end).trim()),
       };
     });
 
@@ -956,7 +1619,9 @@ interface ParsedSolutionEntry {
 
 function parseSolutionTxt(): Map<number, ParsedSolutionEntry> {
   const solPath = path.join(ROOT, 'exam', 'AWS SAA-03 Solution.txt');
-  const raw = fs.readFileSync(solPath, 'utf8').replace(/\r\n/g, '\n');
+  const raw = fixSolutionSpaceLigatures(
+    fs.readFileSync(solPath, 'utf8').replace(/\r\n/g, '\n'),
+  );
 
   // Strip separator lines like -----
   const headerRegex = /^(?:[^\n\d]{0,18})?(\d+)\s*[\]\)\.:\-]\s*/gm;
@@ -1008,11 +1673,51 @@ function parseSolutionTxt(): Map<number, ParsedSolutionEntry> {
   return entries;
 }
 
-function cleanSolutionExplanation(answerSection: string): string {
-  return answerSection
-    .replace(/\r\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+function cleanSolutionExplanation(
+  answerSection: string,
+  correctLetters: string[],
+  bankId: number,
+): string {
+  const lines = fixSolutionSpaceLigatures(answerSection.replace(/\r\n/g, '\n'))
+    .replace(/^[-_=]{4,}\s*$/gm, '')
+    .split('\n');
+
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let t = lines[i].trim();
+    if (!t) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+
+    if (i === 0) {
+      t = t.replace(/^(?:ans\s*[-–:.]+\s*|correct\s+answers?\s*[:\-–.]?\s*|answers?\s*[:\-–.]?\s*)/i, '').trim();
+      if (!t) continue;
+    }
+
+    if (/^[•▪●]\s*/.test(t) || /^-\s+/.test(t)) {
+      out.push(`- ${t.replace(/^[•▪●-]\s*/, '').trim()}`);
+      continue;
+    }
+
+    // Join soft hard-wrapped lines inside the same prose paragraph (keep labeled lines separate)
+    const isLabeledLine = /^[A-Za-z][A-Za-z0-9 /&-]{1,26}:\s*/.test(t);
+    if (
+      out.length > 0 &&
+      out[out.length - 1] !== '' &&
+      !out[out.length - 1].startsWith('- ') &&
+      !isLabeledLine &&
+      !/[:.!?)]$/.test(out[out.length - 1])
+    ) {
+      out[out.length - 1] = `${out[out.length - 1]} ${t}`;
+    } else {
+      out.push(t);
+    }
+  }
+
+  const body = out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const header = `Đáp án chuẩn (Bank #${bankId}): ${correctLetters.join(', ')}`;
+  return body ? `${header}\n\n${body}` : header;
 }
 
 function crossVerifyPdfAndSolution(
@@ -1232,7 +1937,7 @@ function crossVerifyPdfAndSolution(
     const chosenTexts = resolvedAnswers
       .map((l) => pdfQ.options.find((o) => o.id === l)?.text ?? '')
       .join(' ');
-    const cleanedExp = cleanSolutionExplanation(sol.answerSection);
+    const cleanedExp = cleanSolutionExplanation(sol.answerSection, resolvedAnswers, id);
     const domain = classifySaaDomain(pdfQ.prompt, cleanedExp, chosenTexts);
 
     verifiedQuestions.push({
@@ -1245,7 +1950,7 @@ function crossVerifyPdfAndSolution(
       correctAnswer: resolvedAnswers,
       scored: true,
       domain,
-      explanation: `[Bank #${id}] ${cleanedExp}`,
+      explanation: cleanedExp,
     });
   }
 

@@ -39,6 +39,7 @@ import {
   loadExamTheme,
   saveExamTheme,
 } from '../utils/storage';
+import { FormattedExamText } from './FormattedExamText';
 import { QuestionWidget } from './QuestionWidget';
 import { ItemReviewScreen } from './ItemReviewScreen';
 
@@ -570,7 +571,7 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
               </button>
               {caseStudyExpanded && (
                 <div className="p-4 text-sm text-slate-800 leading-relaxed">
-                  {currentQuestion.caseStudy.content}
+                  <FormattedExamText text={currentQuestion.caseStudy.content} />
                 </div>
               )}
             </section>
@@ -622,13 +623,13 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
             </div>
 
             <div className="p-5 sm:p-6 space-y-6">
-              <p
+              <div
                 className={`font-medium leading-relaxed ${fontSizeClass} ${
                   darkMode ? 'text-slate-100' : 'text-[#16191F]'
                 }`}
               >
-                {currentQuestion.prompt}
-              </p>
+                <FormattedExamText text={currentQuestion.prompt} darkMode={darkMode} />
+              </div>
 
               <QuestionWidget
                 question={currentQuestion}
@@ -686,9 +687,10 @@ export const ExamRunner: React.FC<ExamRunnerProps> = ({
                           {currentQuestion.scored ? 'SCORED' : 'UNSCORED (Experimental)'}
                         </span>
                       </div>
-                      <p className="text-xs sm:text-sm text-slate-800 leading-relaxed">
-                        <strong>Giải thích:</strong> {currentQuestion.explanation}
-                      </p>
+                      <div className="text-xs sm:text-sm text-slate-800 leading-relaxed space-y-1.5">
+                        <strong className="block">Giải thích:</strong>
+                        <FormattedExamText text={currentQuestion.explanation} />
+                      </div>
                     </div>
                   )}
                 </div>
