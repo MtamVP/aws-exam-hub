@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { BUILTIN_EXAMS } from './data/exams';
 import { AiQuestionContext, AiSettings } from './types/ai';
 import { loadAiSettings } from './utils/aiClient';
@@ -63,8 +63,30 @@ export const App: React.FC = () => {
   const [aiAutoPrompt, setAiAutoPrompt] = useState<AiAutoPromptRequest | null>(null);
   const [aiSettings, setAiSettings] = useState<AiSettings>(() => loadAiSettings());
   const [geminiSettingsSignal, setGeminiSettingsSignal] = useState(0);
+  const [saaExams, setSaaExams] = useState<Exam[]>([]);
+  const [loadingSaaExams, setLoadingSaaExams] = useState(true);
 
-  const allExams = useMemo(() => [...BUILTIN_EXAMS, ...customExams], [customExams]);
+  useEffect(() => {
+    let cancelled = false;
+    import('./data/generated/saa-exams.json')
+      .then((mod) => {
+        if (!cancelled) {
+          setSaaExams((mod.default ?? []) as Exam[]);
+          setLoadingSaaExams(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoadingSaaExams(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const allExams = useMemo(
+    () => [...BUILTIN_EXAMS, ...saaExams, ...customExams],
+    [saaExams, customExams],
+  );
 
   const findExam = useCallback(
     (examId: string) => allExams.find((e) => e.id === examId),
@@ -249,6 +271,7 @@ export const App: React.FC = () => {
         <div translate="no" className="notranslate">
           <Dashboard
             exams={allExams}
+            loadingExtraExams={loadingSaaExams}
             attempts={attempts}
             activeSessions={activeSessions}
             bookmarks={bookmarks}
@@ -265,6 +288,15 @@ export const App: React.FC = () => {
             onViewAttemptReport={(att) => setView({ name: 'report', attemptId: att.id })}
             onDeleteAttempt={handleDeleteAttempt}
             onToggleBookmark={handleToggleBookmark}
+            onAskAiTopic={(_title, prompt) => {
+              setAiContext(null);
+              setAiAutoPrompt({
+                id: `learn_${Date.now()}`,
+                text: prompt,
+                spoilerFree: false,
+              });
+              setAiSidebarOpen(true);
+            }}
           />
         </div>
       )}

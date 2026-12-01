@@ -1,0 +1,1367 @@
+import fs from 'fs';
+import path from 'path';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {
+  Exam,
+  ExamDomainBlueprint,
+  ExamQuestion,
+  QuestionOption,
+} from '../src/types/exam';
+import { LearnLesson, LessonImportance } from '../src/types/learn';
+
+const ROOT = process.cwd();
+const OUT_DIR = path.join(ROOT, 'src', 'data', 'generated');
+
+const SAA_DOMAINS: ExamDomainBlueprint[] = [
+  { id: 'D1', name: 'D1: Design Secure Architectures', weightPercent: 30, scoredCount: 20 },
+  { id: 'D2', name: 'D2: Design Resilient Architectures', weightPercent: 26, scoredCount: 17 },
+  {
+    id: 'D3',
+    name: 'D3: Design High-Performing Architectures',
+    weightPercent: 24,
+    scoredCount: 16,
+  },
+  {
+    id: 'D4',
+    name: 'D4: Design Cost-Optimized Architectures',
+    weightPercent: 20,
+    scoredCount: 12,
+  },
+];
+
+const SAA_INSTRUCTIONS: string[] = [
+  'Kỳ thi AWS Certified Solutions Architect – Associate (SAA-C03) gồm 65 câu hỏi (130 phút).',
+  'Bao gồm câu hỏi chọn 1 đáp án đúng (Multiple Choice) và chọn 2–3 đáp án đúng (Multiple Response).',
+  'Điểm quy đổi theo chuẩn 100 – 1000, ngưỡng đạt (Passing Score) là 720 / 1000.',
+  'Không áp dụng điểm từng phần (All-or-Nothing); câu Multiple Response yêu cầu chọn đủ số đáp án đúng.',
+];
+
+function decodeHtmlEntities(s: string): string {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ');
+}
+
+/**
+ * Repairs font ligatures extracted as NUL (\u0000) in SAA-C03.pdf.
+ */
+function fixPdfNullLigatures(input: string): string {
+  if (!input.includes('\u0000')) return input;
+
+  const exactPairs: Array<[RegExp, string]> = [
+    [/tra\u0000c/gi, (m) => (m[0] === 'T' ? 'Traffic' : 'traffic')],
+    [/o\u0000oad/gi, 'offload'],
+    [/o\u0000ine/gi, 'offline'],
+    [/o\u0000ce/gi, (m) => (m[0] === 'O' ? 'Office' : 'office')],
+    [/o\u0000er/gi, (m) => (m[0] === 'O' ? 'Offer' : 'offer')],
+    [/o\u0000-/gi, 'off-'],
+    [/o\u0000\b/gi, 'off'],
+    [/di\u0000er/gi, (m) => (m[0] === 'D' ? 'Differ' : 'differ')],
+    [/di\u0000cult/gi, 'difficult'],
+    [/e\u0000cient/gi, (m) => (m[0] === 'E' ? 'Efficient' : 'efficient')],
+    [/e\u0000ciency/gi, (m) => (m[0] === 'E' ? 'Efficiency' : 'efficiency')],
+    [/e\u0000ect/gi, (m) => (m[0] === 'E' ? 'Effect' : 'effect')],
+    [/e\u0000ort/gi, (m) => (m[0] === 'E' ? 'Effort' : 'effort')],
+    [/su\u0000cient/gi, 'sufficient'],
+    [/bu\u0000er/gi, (m) => (m[0] === 'B' ? 'Buffer' : 'buffer')],
+    [/a\u0000ect/gi, (m) => (m[0] === 'A' ? 'Affect' : 'affect')],
+    [/a\u0000nity/gi, 'affinity'],
+    [/work\u0000ow/gi, 'workflow'],
+    [/data\u0000ow/gi, 'dataflow'],
+    [/\u0000ow/g, 'flow'],
+    [/\u0000eet/g, 'fleet'],
+    [/\u0000exib/g, 'flexib'],
+    [/\u0000ag/g, 'flag'],
+    [/\u0000at/g, 'flat'],
+    [/\u0000ood/g, 'flood'],
+    [/\u0000ush/g, 'flush'],
+    [/in\u0000ux/gi, 'influx'],
+    [/con\u0000ict/gi, 'conflict'],
+    [/re\u0000ect/gi, 'reflect'],
+    [/in\u0000uence/gi, 'influence'],
+    [/p\u0000atform/gi, 'platform'],
+    [/ba\u0000le/gi, 'baffle'],
+    [/shu\u0000e/gi, 'shuffle'],
+    [/sta\u0000/gi, 'staff'],
+    [/sni\u0000/gi, 'sniff'],
+    [/co\u0000ee/gi, 'coffee'],
+    [/cli\u0000/gi, 'cliff'],
+    [/\b\u0000le/g, 'file'],
+    [/\b\u0000lter/g, 'filter'],
+    [/\b\u0000rst/g, 'first'],
+    [/\b\u0000nd/g, 'find'],
+    [/\b\u0000nanc/g, 'financ'],
+    [/\b\u0000rewall/g, 'firewall'],
+    [/\b\u0000eld/g, 'field'],
+    [/\b\u0000ve/g, 'five'],
+    [/\b\u0000x/g, 'fix'],
+  ] as unknown as Array<[RegExp, string]>;
+
+  let out = input;
+  // Run deterministic replacements preserving case cleanly
+  const replMap: Array<[RegExp, string]> = [
+    [/Tra\u0000c/g, 'Traffic'],
+    [/tra\u0000c/g, 'traffic'],
+    [/O\u0000oad/g, 'Offload'],
+    [/o\u0000oad/g, 'offload'],
+    [/O\u0000ine/g, 'Offline'],
+    [/o\u0000ine/g, 'offline'],
+    [/O\u0000ce/g, 'Office'],
+    [/o\u0000ce/g, 'office'],
+    [/O\u0000er/g, 'Offer'],
+    [/o\u0000er/g, 'offer'],
+    [/o\u0000-/g, 'off-'],
+    [/o\u0000\b/g, 'off'],
+    [/Di\u0000er/g, 'Differ'],
+    [/di\u0000er/g, 'differ'],
+    [/di\u0000cult/g, 'difficult'],
+    [/E\u0000cient/g, 'Efficient'],
+    [/e\u0000cient/g, 'efficient'],
+    [/E\u0000ciency/g, 'Efficiency'],
+    [/e\u0000ciency/g, 'efficiency'],
+    [/E\u0000ect/g, 'Effect'],
+    [/e\u0000ect/g, 'effect'],
+    [/E\u0000ort/g, 'Effort'],
+    [/e\u0000ort/g, 'effort'],
+    [/su\u0000cient/g, 'sufficient'],
+    [/Bu\u0000er/g, 'Buffer'],
+    [/bu\u0000er/g, 'buffer'],
+    [/A\u0000ect/g, 'Affect'],
+    [/a\u0000ect/g, 'affect'],
+    [/a\u0000nity/g, 'affinity'],
+    [/Work\u0000ow/g, 'Workflow'],
+    [/work\u0000ow/g, 'workflow'],
+    [/Data\u0000ow/g, 'Dataflow'],
+    [/data\u0000ow/g, 'dataflow'],
+    [/Flow|\u0000ow/g, (m) => (m === 'Flow' ? 'Flow' : 'flow')],
+    [/\u0000eet/g, 'fleet'],
+    [/\u0000exib/g, 'flexib'],
+    [/\u0000ag/g, 'flag'],
+    [/\u0000at/g, 'flat'],
+    [/\u0000ood/g, 'flood'],
+    [/\u0000ush/g, 'flush'],
+    [/in\u0000ux/g, 'influx'],
+    [/con\u0000ict/g, 'conflict'],
+    [/re\u0000ect/g, 'reflect'],
+    [/in\u0000uence/g, 'influence'],
+    [/p\u0000atform/g, 'platform'],
+    [/shu\u0000e/g, 'shuffle'],
+    [/sta\u0000/g, 'staff'],
+    [/sni\u0000/g, 'sniff'],
+    [/cli\u0000/g, 'cliff'],
+    [/Fi\u0000/g, 'Fi'],
+  ] as unknown as Array<[RegExp, string]>;
+  void exactPairs;
+
+  for (const [re, rep] of replMap) {
+    out = out.replace(re, rep as string);
+  }
+  out = out.replace(/\u0000/g, 'fi');
+  return out;
+}
+
+function normalizeWords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'are', 'will',
+  'must', 'can', 'has', 'have', 'been', 'being', 'which', 'what', 'how', 'when',
+  'where', 'company', 'solution', 'solutions', 'architect', 'meet', 'meets',
+  'requirements', 'use', 'using', 'used', 'should', 'would', 'needs', 'need',
+  'want', 'wants', 'all', 'each', 'only', 'most', 'least', 'best', 'does',
+]);
+
+function wordContainment(needleText: string, haystackText: string): number {
+  const aWords = normalizeWords(needleText).filter((w) => !STOP_WORDS.has(w));
+  const bSet = new Set(normalizeWords(haystackText));
+  if (aWords.length === 0) {
+    const rawA = normalizeWords(needleText);
+    if (rawA.length === 0) return 0;
+    const hitRaw = rawA.filter((w) => bSet.has(w)).length;
+    return hitRaw / rawA.length;
+  }
+  let hits = 0;
+  for (const w of aWords) {
+    if (bSet.has(w)) hits++;
+  }
+  return hits / aWords.length;
+}
+
+function optionSimilarity(answerLine: string, optText: string): number {
+  const aNorm = normalizeWords(answerLine).filter((w) => !STOP_WORDS.has(w));
+  const bNorm = normalizeWords(optText).filter((w) => !STOP_WORDS.has(w));
+  if (aNorm.length === 0 || bNorm.length === 0) {
+    const rawA = normalizeWords(answerLine).join(' ');
+    const rawB = normalizeWords(optText).join(' ');
+    return rawA && rawA === rawB ? 1 : 0;
+  }
+  const aSet = new Set(aNorm);
+  const bSet = new Set(bNorm);
+  let intersect = 0;
+  for (const w of aSet) if (bSet.has(w)) intersect++;
+  const containmentA = intersect / aSet.size;
+  const containmentB = intersect / bSet.size;
+  return (containmentA * 0.65) + (containmentB * 0.35);
+}
+
+function classifySaaDomain(prompt: string, explanation: string, optText: string): string {
+  const hay = `${prompt} ${explanation} ${optText}`.toLowerCase();
+  const scores: Record<string, number> = {
+    D1: 0,
+    D2: 0,
+    D3: 0,
+    D4: 0,
+  };
+
+  const d1Keys = [
+    'iam', 'kms', 'encrypt', 'tls', 'ssl', 'acm', 'waf', 'shield', 'guardduty',
+    'macie', 'inspector', 'cloudtrail', 'config', 'secrets manager', 'parameter store',
+    'scp', 'organizations', 'principalorgid', 'bucket policy', 'security group',
+    'nacl', 'network acl', 'compliance', 'gdpr', 'hipaa', 'pci', 'least privilege',
+    'assume role', 'saml', 'cognito', 'federat', 'kms', 'sse-kms', 'sse-c', 'security',
+  ];
+  const d2Keys = [
+    'high availability', 'highly available', 'multi-az', 'multi-region', 'failover',
+    'disaster recovery', 'rto', 'rpo', 'backup', 'decoupl', 'sqs', 'sns', 'dlq',
+    'dead-letter', 'fault-tolerant', 'fault tolerant', 'resilien', 'durability',
+    'mfa delete', 'versioning', 'cross-region replication', 'route 53', 'auto scaling',
+    'elasticity', 'pilot light', 'warm standby', 'global table',
+  ];
+  const d3Keys = [
+    'performance', 'latency', 'low latency', 'millisecond', 'cache', 'caching',
+    'cloudfront', 'elasticache', 'dax', 'global accelerator', 'transfer acceleration',
+    'read replica', 'iops', 'throughput', 'provisioned iops', 'placement group',
+    'cluster placement', 'ena', 'efa', 'fsx', 'athena', 'redshift', 'emr',
+    'fastest', 'quickest', 'bandwidth',
+  ];
+  const d4Keys = [
+    'cost-effective', 'most cost', 'least cost', 'cheapest', 'lowest cost',
+    'minimize cost', 'reduce cost', 'save cost', 'spot instance', 'reserved instance',
+    'savings plan', 'lifecycle', 'glacier', 'deep archive', 'intelligent-tiering',
+    'standard-ia', 'one zone-ia', 'sc1', 'st1', 'gateway vpc endpoint', 'nat gateway cost',
+    'aurora serverless', 'right-siz', 'budget', 'trusted advisor',
+  ];
+
+  for (const k of d1Keys) if (hay.includes(k)) scores.D1 += 1;
+  for (const k of d2Keys) if (hay.includes(k)) scores.D2 += 1;
+  for (const k of d3Keys) if (hay.includes(k)) scores.D3 += 1;
+  for (const k of d4Keys) if (hay.includes(k)) scores.D4 += 1;
+
+  // Give strong boost when question directly asks about cost or security
+  if (/cost[- ]effective|lowest cost|minimize.*cost|least expensive/i.test(prompt)) {
+    scores.D4 += 4;
+  }
+  if (/secure|encrypt|least privilege|protect.*data|unauthorized|compliance/i.test(prompt)) {
+    scores.D1 += 2;
+  }
+  if (/high availability|fault[- ]tolerant|disaster recovery|rpo|rto|decoupl/i.test(prompt)) {
+    scores.D2 += 2;
+  }
+  if (/latency|performance|throughput|cache|fastest/i.test(prompt)) {
+    scores.D3 += 2;
+  }
+
+  let best: keyof typeof scores = 'D2';
+  let maxScore = -1;
+  for (const key of ['D1', 'D2', 'D3', 'D4'] as const) {
+    if (scores[key] > maxScore) {
+      maxScore = scores[key];
+      best = key;
+    }
+  }
+
+  return SAA_DOMAINS.find((d) => d.id === best)!.name;
+}
+
+function mapDomainLabel(rawTopic: string): string {
+  const s = rawTopic.toLowerCase();
+  if (s.includes('secure') || s.includes('domain 1')) return SAA_DOMAINS[0].name;
+  if (s.includes('resilient') || s.includes('domain 2')) return SAA_DOMAINS[1].name;
+  if (s.includes('high-performing') || s.includes('high-performance') || s.includes('domain 3')) {
+    return SAA_DOMAINS[2].name;
+  }
+  if (s.includes('cost') || s.includes('domain 4')) return SAA_DOMAINS[3].name;
+  return SAA_DOMAINS[1].name;
+}
+
+/**
+ * ---------------------------------------------------------------------------
+ * PART A: THEORY LESSONS BUILDER (LyThuyetAWSSAAC03.pdf + aws-saa-c03-main/)
+ * ---------------------------------------------------------------------------
+ */
+function decodePdfPua(s: string): string {
+  let out = '';
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 0xe071 && cp <= 0xe07a) {
+      out += String(cp - 0xe071);
+    } else if (cp === 0xe094) {
+      out += '.';
+    } else if (cp >= 0xe000 && cp <= 0xf8ff) {
+      out += ' ';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function formatHandbookMarkdown(rawBody: string): string {
+  const lines = rawBody.split('\n').map((l) => l.trimEnd());
+  const out: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+
+    // Numbered subheadings inside a section (e.g. "1. Hạ tầng toàn cầu...")
+    if (/^\d+\.\s+[A-ZÀ-ỸĂÂĐÊÔƠƯ]/.test(trimmed) && trimmed.length <= 120) {
+      out.push('');
+      out.push(`### ${trimmed}`);
+      out.push('');
+      continue;
+    }
+
+    // Bullet-like symbols from PDF
+    if (/^[•▪●]\s*/.test(trimmed)) {
+      out.push(`- ${trimmed.replace(/^[•▪●]\s*/, '')}`);
+      continue;
+    }
+
+    // Join soft line-wrapped prose nicely when appropriate
+    if (
+      out.length > 0 &&
+      out[out.length - 1] !== '' &&
+      !out[out.length - 1].startsWith('#') &&
+      !out[out.length - 1].startsWith('- ') &&
+      !out[out.length - 1].startsWith('|') &&
+      !/[:.!?]$/.test(out[out.length - 1])
+    ) {
+      out[out.length - 1] = `${out[out.length - 1]} ${trimmed}`;
+    } else {
+      out.push(trimmed);
+    }
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function inferDomainTag(text: string): string | undefined {
+  const t = text.toLowerCase();
+  if (t.includes('iam') || t.includes('bao mat') || t.includes('security') || t.includes('kms')) {
+    return 'D1: Security (30%)';
+  }
+  if (
+    t.includes('ha ') ||
+    t.includes('resilient') ||
+    t.includes('disaster') ||
+    t.includes('elb') ||
+    t.includes('route 53') ||
+    t.includes('decoupl') ||
+    t.includes('vpc') ||
+    t.includes('network')
+  ) {
+    return 'D2: Resilient (26%)';
+  }
+  if (
+    t.includes('performance') ||
+    t.includes('cache') ||
+    t.includes('cloudfront') ||
+    t.includes('analytics') ||
+    t.includes('benchmark')
+  ) {
+    return 'D3: Performance (24%)';
+  }
+  if (t.includes('cost') || t.includes('chi phi') || t.includes('storage')) {
+    return 'D4: Cost & Core';
+  }
+  return undefined;
+}
+
+async function buildTheoryLessons(): Promise<LearnLesson[]> {
+  const lessons: LearnLesson[] = [];
+
+  // 1. Parse learn/LyThuyetAWSSAAC03.pdf
+  const theoryPdfPath = path.join(ROOT, 'learn', 'LyThuyetAWSSAAC03.pdf');
+  const pdfBytes = new Uint8Array(fs.readFileSync(theoryPdfPath));
+  const pdfDoc = await pdfjsLib.getDocument({
+    data: pdfBytes,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+  }).promise;
+
+  const pageTexts: string[] = [];
+  for (let p = 1; p <= pdfDoc.numPages; p++) {
+    const page = await pdfDoc.getPage(p);
+    const tc = await page.getTextContent();
+    let pageStr = '';
+    let lastY: number | null = null;
+    for (const item of tc.items) {
+      if (!('str' in item)) continue;
+      const y = Math.round(item.transform[5]);
+      if (lastY !== null && Math.abs(y - lastY) > 3) pageStr += '\n';
+      pageStr += decodePdfPua(item.str);
+      lastY = y;
+    }
+    // Strip running header
+    pageStr = pageStr
+      .replace(/^Trang\s+\d+\s*\/\s*\d+\s*(?:Sổ tay Lý thuyết[^\n]*)?\n?/gm, '')
+      .trim();
+    pageTexts.push(pageStr);
+  }
+
+  // Pages 2..end contain Verification Table (pages 2-3) + Section 1 & 3..28
+  const bodyAll = pageTexts.slice(1).join('\n');
+  const sectionHeaderRegex = /^Section\s+(?:\d+(?:[\s,&–-]+\d+)*)\s*:[^\n]+$/gm;
+  const matches = [...bodyAll.matchAll(sectionHeaderRegex)];
+
+  if (matches.length > 0) {
+    const preamble = bodyAll.slice(0, matches[0].index).trim();
+    if (preamble.length > 100) {
+      const content = `# Bảng Kiểm định & Đính chính Lý thuyết SAA-C03\n\n${formatHandbookMarkdown(
+        preamble,
+      )}`;
+      lessons.push({
+        id: 'saa-hb-00',
+        trackId: 'saa-c03',
+        group: 'Sổ tay Lý thuyết (Section 1 → 28)',
+        sectionNumber: 'Kiểm định',
+        title: 'Bảng Kiểm định & Đính chính Kiến thức Chuẩn AWS',
+        summary:
+          'Tổng hợp 13 nhóm lỗi kỹ thuật, phiên bản dịch vụ và thuật ngữ đã được chuẩn hóa theo tài liệu thi AWS SAA-C03 mới nhất.',
+        importance: 'reference',
+        estimatedMinutes: Math.max(3, Math.round(content.split(/\s+/).length / 180)),
+        sourceFile: 'learn/LyThuyetAWSSAAC03.pdf',
+        content,
+      });
+    }
+
+    for (let i = 0; i < matches.length; i++) {
+      const fullHeading = matches[i][0].trim();
+      const startIdx = (matches[i].index ?? 0) + matches[i][0].length;
+      const endIdx = i + 1 < matches.length ? matches[i + 1].index! : bodyAll.length;
+      const rawSectionBody = bodyAll.slice(startIdx, endIdx).trim();
+      if (!rawSectionBody) continue;
+
+      const secNumMatch = fullHeading.match(/^(Section\s+\d+(?:[\s,&–-]+\d+)*)\s*:\s*(.+)$/);
+      const sectionNumber = secNumMatch ? secNumMatch[1].replace(/\s+/g, ' ') : fullHeading;
+      const cleanTitle = secNumMatch ? secNumMatch[2].trim() : fullHeading;
+      const formattedBody = formatHandbookMarkdown(rawSectionBody);
+      const firstLine =
+        formattedBody
+          .split('\n')
+          .find((l) => l.trim() && !l.startsWith('#'))
+          ?.replace(/[*_`]/g, '')
+          .slice(0, 180) ?? cleanTitle;
+
+      lessons.push({
+        id: `saa-hb-${String(i + 1).padStart(2, '0')}`,
+        trackId: 'saa-c03',
+        group: 'Sổ tay Lý thuyết (Section 1 → 28)',
+        sectionNumber,
+        title: `${sectionNumber}: ${cleanTitle}`,
+        summary: firstLine,
+        domainTag: inferDomainTag(`${cleanTitle} ${firstLine}`),
+        importance: 'core',
+        estimatedMinutes: Math.max(3, Math.round(formattedBody.split(/\s+/).length / 180)),
+        sourceFile: 'learn/LyThuyetAWSSAAC03.pdf',
+        content: `# ${fullHeading}\n\n${formattedBody}`,
+      });
+    }
+  }
+
+  // 2. Parse Markdown guides in learn/aws-saa-c03-main/aws-saa-c03-main/
+  const mdDir = path.join(ROOT, 'learn', 'aws-saa-c03-main', 'aws-saa-c03-main');
+  const mdSpecs: Array<{
+    file: string;
+    group: string;
+    sectionNumber: string;
+    importance?: LessonImportance;
+    domainTag?: string;
+  }> = [
+    // Lộ trình & Kiến trúc Tình huống (A-E)
+    { file: 'README.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Lộ trình', importance: 'core' },
+    { file: 'SUMMARY.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Tổng quan', importance: 'core' },
+    { file: 'A-nen-tang-kien-truc.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Phần A', importance: 'core' },
+    { file: 'B-bao-mat-compliance.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Phần B', importance: 'exam-must', domainTag: 'D1: Security (30%)' },
+    { file: 'C-kien-truc-web-app.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Phần C', importance: 'core', domainTag: 'D2: Resilient (26%)' },
+    { file: 'D-kien-truc-luu-tru.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Phần D', importance: 'core', domainTag: 'D4: Cost & Core' },
+    { file: 'E-kien-truc-database.md', group: 'Lộ trình & Kiến trúc Tình huống (A–E)', sectionNumber: 'Phần E', importance: 'core', domainTag: 'D3: Performance (24%)' },
+
+    // Chiến thuật & Mẹo Phòng thi (K-M)
+    { file: 'K-kich-ban-thi.md', group: 'Chiến thuật & Mẹo Phòng thi (K–M)', sectionNumber: 'Phần K', importance: 'exam-must' },
+    { file: 'L-quyet-dinh-nhanh.md', group: 'Chiến thuật & Mẹo Phòng thi (K–M)', sectionNumber: 'Phần L', importance: 'exam-must' },
+    { file: 'M-keywords-mapping.md', group: 'Chiến thuật & Mẹo Phòng thi (K–M)', sectionNumber: 'Phần M', importance: 'exam-must' },
+
+    // Dịch vụ AWS Chi tiết (00-14)
+    { file: '00-tong-quan-overview.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 00', importance: 'core' },
+    { file: '01-compute-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 01', domainTag: 'D3: Performance (24%)' },
+    { file: '02-storage-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 02', domainTag: 'D4: Cost & Core' },
+    { file: '03-database-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 03', domainTag: 'D3: Performance (24%)' },
+    { file: '04-networking-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 04', domainTag: 'D2: Resilient (26%)' },
+    { file: '05-security-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 05', importance: 'exam-must', domainTag: 'D1: Security (30%)' },
+    { file: '06-management-governance.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 06', domainTag: 'D1: Security (30%)' },
+    { file: '07-application-integration.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 07', domainTag: 'D2: Resilient (26%)' },
+    { file: '08-developer-tools.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 08' },
+    { file: '09-analytics-bigdata.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 09', domainTag: 'D3: Performance (24%)' },
+    { file: '10-migration-transfer.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 10', domainTag: 'D2: Resilient (26%)' },
+    { file: '11-api-integration.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 11', domainTag: 'D3: Performance (24%)' },
+    { file: '12-ml-ai.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 12' },
+    { file: '13-other-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 13' },
+    { file: '14-so-sanh-services.md', group: 'Dịch vụ AWS Chi tiết (00–14)', sectionNumber: 'Bài 14', importance: 'exam-must' },
+
+    // Sơ đồ, So sánh & Labs (P-T)
+    { file: 'P-architecture-diagrams.md', group: 'Sơ đồ Kiến trúc, So sánh & Labs (P–T)', sectionNumber: 'Phần P', importance: 'exam-must' },
+    { file: 'Q-service-comparisons.md', group: 'Sơ đồ Kiến trúc, So sánh & Labs (P–T)', sectionNumber: 'Phần Q', importance: 'exam-must' },
+    { file: 'R-performance-benchmarks.md', group: 'Sơ đồ Kiến trúc, So sánh & Labs (P–T)', sectionNumber: 'Phần R', domainTag: 'D3: Performance (24%)' },
+    { file: 'T-hands-on-labs.md', group: 'Sơ đồ Kiến trúc, So sánh & Labs (P–T)', sectionNumber: 'Phần T', importance: 'reference' },
+  ];
+
+  for (const spec of mdSpecs) {
+    const filePath = path.join(mdDir, spec.file);
+    if (!fs.existsSync(filePath)) continue;
+    const rawMd = fs.readFileSync(filePath, 'utf8').trim();
+    const h1Match = rawMd.match(/^#\s+(.+)$/m);
+    const title = h1Match ? h1Match[1].trim() : spec.file.replace(/\.md$/i, '');
+    const summaryLine =
+      rawMd
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find(
+          (l) =>
+            l.length > 25 &&
+            !l.startsWith('#') &&
+            !l.startsWith('---') &&
+            !l.startsWith('```') &&
+            !l.startsWith('|'),
+        )
+        ?.replace(/[*_`>#]/g, '')
+        .trim()
+        .slice(0, 180) ?? title;
+
+    lessons.push({
+      id: `saa-md-${spec.file.replace(/\.md$/i, '').toLowerCase()}`,
+      trackId: 'saa-c03',
+      group: spec.group,
+      sectionNumber: spec.sectionNumber,
+      title,
+      summary: summaryLine,
+      domainTag: spec.domainTag ?? inferDomainTag(`${title} ${summaryLine}`),
+      importance: spec.importance ?? 'core',
+      estimatedMinutes: Math.max(3, Math.round(rawMd.split(/\s+/).length / 180)),
+      sourceFile: `learn/aws-saa-c03-main/${spec.file}`,
+      content: rawMd,
+    });
+  }
+
+  return lessons;
+}
+
+/**
+ * ---------------------------------------------------------------------------
+ * PART B: EXAM PARSERS & STRICT ANSWER CROSS-VERIFICATION
+ * ---------------------------------------------------------------------------
+ */
+function parseSPracticeExam(): Exam {
+  const filePath = path.join(
+    ROOT,
+    'learn',
+    'aws-saa-c03-main',
+    'aws-saa-c03-main',
+    'S-practice-exam.md',
+  );
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const ansSplit = raw.split(/\n---\s*\r?\n\s*##[^\n]*ĐÁP ÁN[^\n]*\r?\n/i);
+  const questionsPart = ansSplit[0];
+  const answersPart = ansSplit[1] ?? '';
+
+  // Map question number -> domain by walking headings & questions
+  const domainByQ = new Map<number, string>();
+  let currentDomain = SAA_DOMAINS[0].name;
+  for (const line of questionsPart.split(/\r?\n/)) {
+    const domMatch = line.match(/^##\s+.*DOMAIN\s+(\d+)\s*:/i);
+    if (domMatch) {
+      const idx = Math.max(0, Math.min(3, Number(domMatch[1]) - 1));
+      currentDomain = SAA_DOMAINS[idx].name;
+    }
+    const qMatch = line.match(/^###\s+Câu\s+(\d+)/i);
+    if (qMatch) {
+      domainByQ.set(Number(qMatch[1]), currentDomain);
+    }
+  }
+
+  // Parse answer key blocks
+  const ansMap = new Map<number, { letters: string[]; explanation: string }>();
+  const ansBlocks = answersPart.split(/(?=^\*\*Câu\s+\d+\s*:)/gm);
+  for (const blk of ansBlocks) {
+    const hdr = blk.match(/^\*\*Câu\s+(\d+)\s*:\s*([A-F,\s]+)\*\*/i);
+    if (!hdr) continue;
+    const qNum = Number(hdr[1]);
+    const letters = hdr[2]
+      .split(/[,\s]+/)
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => /^[A-F]$/.test(s));
+    const explanation = blk
+      .slice(hdr[0].length)
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^- \*\*(.+)\*\*$/, '$1').replace(/^- /, '').trim())
+      .filter(Boolean)
+      .join('\n');
+    ansMap.set(qNum, { letters, explanation });
+  }
+
+  // Parse question bodies
+  const qBlocks = questionsPart.split(/^###\s+Câu\s+(\d+)\r?\n/gm);
+  const questions: ExamQuestion[] = [];
+
+  for (let i = 1; i < qBlocks.length; i += 2) {
+    const num = Number(qBlocks[i]);
+    const body = qBlocks[i + 1].split(/\r?\n---\s*(?:\r?\n|$)/)[0].trim();
+    const optMatches = [
+      ...body.matchAll(/^\*\*([A-F])\.\*\*\s*([\s\S]*?)(?=^\*\*[A-F]\.\*\*|(?![\s\S]))/gm),
+    ];
+    if (optMatches.length < 4) {
+      throw new Error(`S-practice-exam Câu ${num}: expected >=4 options, got ${optMatches.length}`);
+    }
+    const prompt = body.slice(0, optMatches[0].index).trim();
+    const options: QuestionOption[] = optMatches.map((m) => ({
+      id: m[1].toUpperCase(),
+      text: m[2].replace(/\s+/g, ' ').trim(),
+    }));
+    const ans = ansMap.get(num);
+    if (!ans || ans.letters.length === 0) {
+      throw new Error(`S-practice-exam Câu ${num}: missing answer key`);
+    }
+    for (const l of ans.letters) {
+      if (!options.some((o) => o.id === l)) {
+        throw new Error(`S-practice-exam Câu ${num}: answer letter ${l} not in options`);
+      }
+    }
+
+    questions.push({
+      number: num,
+      type: ans.letters.length > 1 ? 'multiple' : 'single',
+      selectCount: ans.letters.length,
+      prompt,
+      options,
+      correctAnswer: ans.letters,
+      scored: true,
+      domain: domainByQ.get(num) ?? SAA_DOMAINS[0].name,
+      explanation: ans.explanation || `Đáp án đúng: ${ans.letters.join(', ')}.`,
+    });
+  }
+
+  if (questions.length !== 65) {
+    throw new Error(`S-practice-exam expected 65 questions, got ${questions.length}`);
+  }
+
+  return {
+    id: 'saa-c03-baseline',
+    code: 'SAA-C03',
+    title: 'AWS Certified Solutions Architect – Associate (Đề Nền Tảng)',
+    subtitle: 'Bộ đề chuẩn 65 câu có giải thích tiếng Việt từng phương án đúng/sai (S-practice-exam)',
+    level: 'Associate',
+    timeAllowedMinutes: 130,
+    passingScore: 720,
+    totalQuestions: 65,
+    scoredQuestionsCount: 65,
+    unscoredQuestionsCount: 0,
+    domains: SAA_DOMAINS,
+    instructions: SAA_INSTRUCTIONS,
+    questions,
+    source: 'builtin',
+    createdAt: '2026-12-01T00:00:00Z',
+    author: 'SAA-C03 Study Guide',
+    tags: ['SAA-C03', 'Giải thích Tiếng Việt', 'Đề 65 câu'],
+    difficulty: 'Intermediate',
+  };
+}
+
+function makeDomainBlueprintFromQuestions(questions: ExamQuestion[]): ExamDomainBlueprint[] {
+  const counts = new Map<string, number>();
+  for (const d of SAA_DOMAINS) counts.set(d.name, 0);
+  for (const q of questions) counts.set(q.domain, (counts.get(q.domain) ?? 0) + 1);
+  return SAA_DOMAINS.map((d) => ({
+    ...d,
+    scoredCount: counts.get(d.name) ?? 0,
+  }));
+}
+
+function parseQuizMdExams(): { exams: Exam[]; verifiedCount: number } {
+  const filePath = path.join(ROOT, 'exam', '2026-AWS-SAA-03-quiz.md');
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const blocks = raw.split(/^## Câu (\d+)\r?\n/gm);
+  const allQuestions: ExamQuestion[] = [];
+
+  for (let i = 1; i < blocks.length; i += 2) {
+    const origNum = Number(blocks[i]);
+    const body = blocks[i + 1];
+    const topicMatch = body.match(/\*\*Chủ đề:\*\*\s*([^\r\n]+)/);
+    const domain = mapDomainLabel(topicMatch?.[1] ?? '');
+
+    const choiceIdx = body.indexOf('**Lựa chọn:**');
+    if (choiceIdx === -1) {
+      throw new Error(`quiz.md Câu ${origNum}: missing **Lựa chọn:**`);
+    }
+    const headerEnd = topicMatch ? (topicMatch.index ?? 0) + topicMatch[0].length : 0;
+    const prompt = decodeHtmlEntities(
+      body.slice(headerEnd, choiceIdx).replace(/\r?\n/g, ' ').replace(/\s+/g, ' ').trim(),
+    );
+
+    const optMatches = [
+      ...body.matchAll(
+        /<input[^>]+type="(radio|checkbox)"[^>]+value="([A-F])"[^>]*>\s*<strong>[A-F]\.<\/strong>\s*([\s\S]*?)<\/label>/g,
+      ),
+    ];
+    if (optMatches.length < 4) {
+      throw new Error(`quiz.md Câu ${origNum}: expected >=4 options, got ${optMatches.length}`);
+    }
+
+    const inputType = optMatches[0][1];
+    const options: QuestionOption[] = optMatches.map((m) => ({
+      id: m[2].toUpperCase(),
+      text: decodeHtmlEntities(m[3].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()),
+    }));
+
+    const detMatch = body.match(/\*\*Đáp án đúng:\*\*\s*([\s\S]*?)<\/details>/);
+    if (!detMatch) {
+      throw new Error(`quiz.md Câu ${origNum}: missing <details> answer block`);
+    }
+    const ansLines = [
+      ...detMatch[1].matchAll(/^\s*([A-F])\.\s+([\s\S]*?)(?=^\s*[A-F]\.\s+|(?![\s\S]))/gm),
+    ];
+    if (ansLines.length === 0) {
+      throw new Error(`quiz.md Câu ${origNum}: empty answer lines in <details>`);
+    }
+
+    const correctLetters: string[] = [];
+    const verifiedAnsTexts: string[] = [];
+    for (const am of ansLines) {
+      const letter = am[1].toUpperCase();
+      const expectedText = decodeHtmlEntities(am[2].replace(/\s+/g, ' ').trim());
+      const matchedOpt = options.find((o) => o.id === letter);
+      if (!matchedOpt) {
+        throw new Error(`quiz.md Câu ${origNum}: answer letter ${letter} not found in options`);
+      }
+      const sim = optionSimilarity(expectedText, matchedOpt.text);
+      if (sim < 0.75) {
+        throw new Error(
+          `quiz.md Câu ${origNum}: text mismatch on ${letter} (sim=${sim.toFixed(2)})`,
+        );
+      }
+      if (!correctLetters.includes(letter)) {
+        correctLetters.push(letter);
+        verifiedAnsTexts.push(`${letter}. ${matchedOpt.text}`);
+      }
+    }
+
+    if (inputType === 'checkbox' && correctLetters.length < 2) {
+      throw new Error(`quiz.md Câu ${origNum}: checkbox requires >=2 answers`);
+    }
+
+    allQuestions.push({
+      number: origNum,
+      type: correctLetters.length > 1 || inputType === 'checkbox' ? 'multiple' : 'single',
+      selectCount: correctLetters.length,
+      prompt,
+      options,
+      correctAnswer: correctLetters,
+      scored: true,
+      domain,
+      explanation: `Đáp án chuẩn xác thực (Quiz #${origNum} — ${domain}):\n${verifiedAnsTexts.join(
+        '\n',
+      )}\n\n(Mẹo: dùng nút "Phân tích loại trừ (Gemini)" ở khung bên phải nếu muốn AI giải thích chi tiết tại sao loại các lựa chọn còn lại.)`,
+    });
+  }
+
+  // Split 390 questions cleanly into 6 exams x 65 questions
+  const exams: Exam[] = [];
+  const SET_SIZE = 65;
+  for (let s = 0; s * SET_SIZE < allQuestions.length; s++) {
+    const startIdx = s * SET_SIZE;
+    const slice = allQuestions.slice(startIdx, startIdx + SET_SIZE).map((q, idx) => ({
+      ...q,
+      number: idx + 1,
+    }));
+    const setNum = String(s + 1).padStart(2, '0');
+    exams.push({
+      id: `saa-c03-quiz-${setNum}`,
+      code: 'SAA-C03',
+      title: `AWS SAA-C03 — Đề Luyện Tập 2026 #${setNum} (Câu ${startIdx + 1}–${
+        startIdx + slice.length
+      })`,
+      subtitle: `Trích từ bộ 390 câu 2026-AWS-SAA-03-quiz.md đã đối chiếu 100% đáp án A–F theo từng chủ đề`,
+      level: 'Associate',
+      timeAllowedMinutes: 130,
+      passingScore: 720,
+      totalQuestions: slice.length,
+      scoredQuestionsCount: slice.length,
+      unscoredQuestionsCount: 0,
+      domains: makeDomainBlueprintFromQuestions(slice),
+      instructions: SAA_INSTRUCTIONS,
+      questions: slice,
+      source: 'builtin',
+      createdAt: '2026-12-01T00:00:00Z',
+      author: '2026 SAA Quiz Bank',
+      tags: ['SAA-C03', '2026 Quiz', `Bộ #${setNum}`],
+      difficulty: 'Intermediate',
+    });
+  }
+
+  return { exams, verifiedCount: allQuestions.length };
+}
+
+interface ParsedPdfBankQuestion {
+  origNum: number;
+  prompt: string;
+  options: QuestionOption[];
+  selectCount: number;
+}
+
+function detectSelectCount(text: string): number {
+  if (/\((?:Choose|Select)\s+(?:two|2)\.?\)|\bSelect\s+TWO\b/i.test(text)) return 2;
+  if (/\((?:Choose|Select)\s+(?:three|3)\.?\)|\bSelect\s+THREE\b/i.test(text)) return 3;
+  return 1;
+}
+
+async function parseSaaPdfBank(): Promise<Map<number, ParsedPdfBankQuestion>> {
+  const pdfPath = path.join(
+    ROOT,
+    'exam',
+    'AWS Certified Solutions Architect Associate SAA-C03.pdf',
+  );
+  const data = new Uint8Array(fs.readFileSync(pdfPath));
+  const doc = await pdfjsLib.getDocument({
+    data,
+    useWorkerFetch: false,
+    isEvalSupported: false,
+  }).promise;
+
+  let fullText = '';
+  for (let p = 1; p <= doc.numPages; p++) {
+    const pg = await doc.getPage(p);
+    const tc = await pg.getTextContent();
+    let pageOut = '';
+    for (const it of tc.items) {
+      if (!('str' in it)) continue;
+      pageOut += it.str;
+      if (it.hasEOL) pageOut += '\n';
+    }
+    fullText += '\n' + pageOut;
+  }
+
+  // Repair \u0000 ligatures cleanly & normalize whitespace
+  const repaired = fixPdfNullLigatures(fullText)
+    .replace(/(Topic\s+\d+)\s*(Question\s+#\d+)\s*/g, '\n$1 $2 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (repaired.includes('\u0000')) {
+    throw new Error('Remaining NUL character found after fixPdfNullLigatures');
+  }
+
+  const parts = repaired.split(/(?=Topic\s+\d+\s+Question\s+#\d+\b)/g);
+  const map = new Map<number, ParsedPdfBankQuestion>();
+
+  for (const part of parts) {
+    const hdr = part.match(/^Topic\s+\d+\s+Question\s+#(\d+)\s+/);
+    if (!hdr) continue;
+    const origNum = Number(hdr[1]);
+    const body = part.slice(hdr[0].length).trim();
+
+    // Locate sequential A. B. C. D. (optional E. F.) markers inside body.
+    // To avoid accidental "U.S. A." etc., find A. followed downstream by B., C., D.
+    const aPositions = [...body.matchAll(/(?:^|\s)A\.\s+(?=[A-Z0-9])/g)].map(
+      (m) => (m.index ?? 0) + (m[0].startsWith(' ') ? 1 : 0),
+    );
+    let chosenSplit: Array<{ id: string; markerStart: number; textStart: number }> | null = null;
+
+    // Prefer starting A. AFTER question mark or closing paren if available
+    const sortedAPos = [...aPositions].reverse();
+    for (const aIdx of sortedAPos) {
+      const markers: Array<{ id: string; markerStart: number; textStart: number }> = [];
+      const aMatch = body.slice(aIdx).match(/^A\.\s+/);
+      if (!aMatch) continue;
+      markers.push({ id: 'A', markerStart: aIdx, textStart: aIdx + aMatch[0].length });
+
+      let cursor = aIdx + aMatch[0].length;
+      let valid = true;
+      for (const letter of ['B', 'C', 'D', 'E', 'F']) {
+        const sub = body.slice(cursor);
+        const re = new RegExp(`\\s(${letter}\\.\\s+)`);
+        const m = re.exec(sub);
+        if (!m) {
+          if (letter === 'B' || letter === 'C' || letter === 'D') valid = false;
+          break;
+        }
+        const mStart = cursor + m.index + 1;
+        const tStart = mStart + m[1].length;
+        markers.push({ id: letter, markerStart: mStart, textStart: tStart });
+        cursor = tStart;
+      }
+
+      if (valid && markers.length >= 4) {
+        const promptCandidate = body.slice(0, markers[0].markerStart).trim();
+        if (promptCandidate.length >= 30) {
+          chosenSplit = markers;
+          break;
+        }
+      }
+    }
+
+    if (!chosenSplit) {
+      console.warn(`[WARN] PDF Question #${origNum}: failed to parse A..D options`);
+      continue;
+    }
+
+    const prompt = body.slice(0, chosenSplit[0].markerStart).trim();
+    const options: QuestionOption[] = chosenSplit.map((m, idx) => {
+      const end =
+        idx + 1 < chosenSplit!.length ? chosenSplit![idx + 1].markerStart : body.length;
+      return {
+        id: m.id,
+        text: body.slice(m.textStart, end).trim(),
+      };
+    });
+
+    map.set(origNum, {
+      origNum,
+      prompt,
+      options,
+      selectCount: detectSelectCount(prompt),
+    });
+  }
+
+  return map;
+}
+
+interface ParsedSolutionEntry {
+  origNum: number;
+  stem: string;
+  answerSection: string;
+}
+
+function parseSolutionTxt(): Map<number, ParsedSolutionEntry> {
+  const solPath = path.join(ROOT, 'exam', 'AWS SAA-03 Solution.txt');
+  const raw = fs.readFileSync(solPath, 'utf8').replace(/\r\n/g, '\n');
+
+  // Strip separator lines like -----
+  const headerRegex = /^(?:[^\n\d]{0,18})?(\d+)\s*[\]\)\.:\-]\s*/gm;
+  const headers = [...raw.matchAll(headerRegex)].filter((m) => {
+    const n = Number(m[1]);
+    return n >= 1 && n <= 684;
+  });
+
+  const entries = new Map<number, ParsedSolutionEntry>();
+  for (let i = 0; i < headers.length; i++) {
+    const origNum = Number(headers[i][1]);
+    const start = (headers[i].index ?? 0) + headers[i][0].length;
+    const end = i + 1 < headers.length ? headers[i + 1].index! : raw.length;
+    const chunk = raw
+      .slice(start, end)
+      .replace(/^-{5,}\s*$/gm, '')
+      .trim();
+
+    if (!chunk) continue;
+
+    // Separate question stem from answer + explanation block
+    const lines = chunk.split('\n');
+    let splitLineIdx = -1;
+    for (let li = 0; li < lines.length; li++) {
+      const t = lines[li].trim();
+      if (
+        /^(?:correct\s+answers?|answers?|ans\b|most\s+voted\b)\s*[-–:.]?/i.test(t) ||
+        (li > 0 && /^[A-F](?:[.\)]\s+|\s+(?=[A-Z]))/.test(t))
+      ) {
+        splitLineIdx = li;
+        break;
+      }
+    }
+
+    const stem =
+      splitLineIdx > 0
+        ? lines.slice(0, splitLineIdx).join(' ').replace(/\s+/g, ' ').trim()
+        : lines.slice(0, Math.min(4, lines.length)).join(' ').replace(/\s+/g, ' ').trim();
+    const answerSection =
+      splitLineIdx >= 0 ? lines.slice(splitLineIdx).join('\n').trim() : chunk;
+
+    // Keep first / richest entry if duplicate ID
+    const prev = entries.get(origNum);
+    if (!prev || answerSection.length > prev.answerSection.length) {
+      entries.set(origNum, { origNum, stem, answerSection });
+    }
+  }
+
+  return entries;
+}
+
+function cleanSolutionExplanation(answerSection: string): string {
+  return answerSection
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function crossVerifyPdfAndSolution(
+  pdfMap: Map<number, ParsedPdfBankQuestion>,
+  solMap: Map<number, ParsedSolutionEntry>,
+): {
+  exams: Exam[];
+  stats: {
+    pdfTotal: number;
+    solTotal: number;
+    verified: number;
+    letterCorrected: number;
+    missingInSolution: number[];
+    skippedLowStemMatch: number[];
+    skippedUnresolvedAnswer: number[];
+  };
+} {
+  const verifiedQuestions: Array<ExamQuestion & { bankRef: number }> = [];
+  const missingInSolution: number[] = [];
+  const skippedLowStemMatch: number[] = [];
+  const skippedUnresolvedAnswer: number[] = [];
+  let letterCorrected = 0;
+
+  const sortedIds = [...pdfMap.keys()].sort((a, b) => a - b);
+
+  for (const id of sortedIds) {
+    const pdfQ = pdfMap.get(id)!;
+    const sol = solMap.get(id);
+    if (!sol) {
+      missingInSolution.push(id);
+      continue;
+    }
+
+    // 1. Verify stem corresponds to the SAME question (prevent off-by-one shift)
+    const stemMatch = wordContainment(sol.stem.slice(0, 260), pdfQ.prompt);
+    const revStemMatch = wordContainment(pdfQ.prompt.slice(0, 260), sol.stem);
+    const hasLongDirectOptionMatch = pdfQ.options.some(
+      (o) => o.text.length >= 25 && optionSimilarity(sol.stem, o.text) >= 0.72,
+    );
+    if (stemMatch < 0.45 && revStemMatch < 0.45 && !hasLongDirectOptionMatch) {
+      skippedLowStemMatch.push(id);
+      continue;
+    }
+
+    // 2. Parse candidate answer lines from top of answerSection
+    const ansLinesAll = sol.answerSection
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    // Focus on first few lines for explicit answer declarations, and scan candidate lines
+    const topLines = ansLinesAll.slice(0, 10);
+    const ansPrefixCandidates: string[] = [];
+    for (const l of topLines) {
+      if (
+        /^(?:correct\s+answers?|answers?|ans\b)\s*[-–:.]?/i.test(l) ||
+        /^[A-F](?:[.\)\s]+|\s*(?:,|&|\+|and)\s*[A-F])/i.test(l)
+      ) {
+        ansPrefixCandidates.push(l);
+      }
+    }
+
+    const validIds = new Set(pdfQ.options.map((o) => o.id));
+    let resolvedAnswers: string[] | null = null;
+
+    if (pdfQ.selectCount === 1) {
+      // Check for explicit letter(s) + text comparison
+      let explicitLetter: string | null = null;
+      let answerText = '';
+
+      for (const cand of ansPrefixCandidates) {
+        const cleaned = cand
+          .replace(/^(?:correct\s+answers?|answers?|ans\b)\s*[-–:.]?\s*/i, '')
+          .trim();
+        const mLet = cleaned.match(/^([A-F])(?:[.\)\-:\s]+(.*))?$/i);
+        if (mLet && validIds.has(mLet[1].toUpperCase())) {
+          explicitLetter = mLet[1].toUpperCase();
+          answerText = (mLet[2] ?? '').trim();
+          break;
+        }
+        if (cleaned.length >= 12) {
+          answerText = cleaned;
+          break;
+        }
+      }
+
+      // If no explicit header prefix, test if first line of answerSection directly quotes an option
+      if (!explicitLetter && !answerText && topLines.length > 0) {
+        answerText = topLines[0];
+      }
+
+      // Compute similarity scores against every PDF option
+      const sims = pdfQ.options
+        .map((o) => ({
+          id: o.id,
+          sim: answerText ? optionSimilarity(answerText, o.text) : 0,
+        }))
+        .sort((a, b) => b.sim - a.sim);
+
+      if (explicitLetter && answerText.length >= 12) {
+        const expSim = sims.find((s) => s.id === explicitLetter)?.sim ?? 0;
+        if (expSim >= 0.35) {
+          resolvedAnswers = [explicitLetter];
+        } else if (sims[0].sim >= 0.68 && expSim < 0.25) {
+          // Typo in letter in txt file, but quoted text matches sims[0] verbatim
+          resolvedAnswers = [sims[0].id];
+          letterCorrected++;
+        } else if (expSim >= 0.2 && sims[0].id === explicitLetter) {
+          resolvedAnswers = [explicitLetter];
+        }
+      } else if (explicitLetter) {
+        // Explicit bare letter (e.g. "ans- B" or "Correct answer A")
+        resolvedAnswers = [explicitLetter];
+      } else if (answerText.length >= 10) {
+        // E.g. "ans- Turn on S3 Transfer Acceleration..." or direct quoted option (#19)
+        if (sims[0].sim >= 0.4 && sims[0].sim - (sims[1]?.sim ?? 0) >= 0.08) {
+          resolvedAnswers = [sims[0].id];
+        } else {
+          // Try full first paragraph containment against options
+          const para = topLines.slice(0, 3).join(' ');
+          const pSims = pdfQ.options
+            .map((o) => ({ id: o.id, sim: optionSimilarity(para, o.text) }))
+            .sort((a, b) => b.sim - a.sim);
+          if (pSims[0].sim >= 0.45 && pSims[0].sim - (pSims[1]?.sim ?? 0) >= 0.1) {
+            resolvedAnswers = [pSims[0].id];
+          }
+        }
+      }
+
+      if (!resolvedAnswers) {
+        // Fallback: scan first 5 lines for "Correct Answer: X" or "Option X"
+        const firstBlock = topLines.slice(0, 5).join('\n');
+        const mOpt = firstBlock.match(
+          /(?:correct\s+answer\s+(?:is\s+)?|option\s+|answers?\s*[:\-]\s*|ans\s*[:\-]\s*)([A-F])\b/i,
+        );
+        if (mOpt && validIds.has(mOpt[1].toUpperCase())) {
+          resolvedAnswers = [mOpt[1].toUpperCase()];
+        }
+      }
+    } else {
+      // Multi-select (selectCount = 2 or 3)
+      const picked = new Set<string>();
+
+      for (const cand of topLines) {
+        const cleaned = cand
+          .replace(/^(?:correct\s+answers?|answers?|ans\b)\s*[-–:.]?\s*/i, '')
+          .trim();
+
+        // Format: "C) text + E) text" or "A. text & D. text"
+        const plusSplit = cleaned.split(/\s*(?:\+|&)\s*/);
+        if (plusSplit.length >= 2 && plusSplit.every((p) => /^[A-F][.\)\s]/i.test(p.trim()))) {
+          for (const part of plusSplit) {
+            const lm = part.trim().match(/^([A-F])/i);
+            if (lm && validIds.has(lm[1].toUpperCase())) picked.add(lm[1].toUpperCase());
+          }
+          continue;
+        }
+
+        // Format: "A, D" / "A and C" / "B & E" / "A B"
+        const multiCombo = cleaned.match(
+          /^([A-F])(?:\s*(?:,|&|\+|and)\s*|\s+)([A-F])(?:(?:\s*(?:,|&|\+|and)\s*|\s+)([A-F]))?(?:[.\s]|$)/i,
+        );
+        if (multiCombo) {
+          for (const g of [multiCombo[1], multiCombo[2], multiCombo[3]]) {
+            if (g && validIds.has(g.toUpperCase())) picked.add(g.toUpperCase());
+          }
+          continue;
+        }
+
+        // Format: "B. <text>" or "B) <text>" or "B <Text>"
+        const singleLine = cleaned.match(/^([A-F])(?:[.\)]\s*|\s+(?=[A-Z]))(.*)$/i);
+        if (singleLine && validIds.has(singleLine[1].toUpperCase())) {
+          const letter = singleLine[1].toUpperCase();
+          const lineTxt = singleLine[2].trim();
+          if (lineTxt.length >= 10) {
+            const sims = pdfQ.options
+              .map((o) => ({ id: o.id, sim: optionSimilarity(lineTxt, o.text) }))
+              .sort((a, b) => b.sim - a.sim);
+            const expSim = sims.find((s) => s.id === letter)?.sim ?? 0;
+            if (expSim >= 0.35 || sims[0].id === letter) {
+              picked.add(letter);
+            } else if (sims[0].sim >= 0.68 && expSim < 0.25) {
+              picked.add(sims[0].id);
+              letterCorrected++;
+            } else {
+              picked.add(letter);
+            }
+          } else {
+            picked.add(letter);
+          }
+        }
+      }
+
+      // If still short, check if line text without letters matches specific options strongly
+      if (picked.size < pdfQ.selectCount) {
+        for (const cand of ansPrefixCandidates) {
+          const cleaned = cand
+            .replace(/^(?:correct\s+answers?|answers?|ans\b)\s*[-–:.]?\s*/i, '')
+            .trim();
+          const sims = pdfQ.options
+            .map((o) => ({ id: o.id, sim: optionSimilarity(cleaned, o.text) }))
+            .sort((a, b) => b.sim - a.sim);
+          if (sims[0].sim >= 0.55) picked.add(sims[0].id);
+        }
+      }
+
+      if (picked.size === pdfQ.selectCount) {
+        resolvedAnswers = [...picked].sort();
+      }
+    }
+
+    if (!resolvedAnswers || resolvedAnswers.length !== pdfQ.selectCount) {
+      skippedUnresolvedAnswer.push(id);
+      continue;
+    }
+
+    const chosenTexts = resolvedAnswers
+      .map((l) => pdfQ.options.find((o) => o.id === l)?.text ?? '')
+      .join(' ');
+    const cleanedExp = cleanSolutionExplanation(sol.answerSection);
+    const domain = classifySaaDomain(pdfQ.prompt, cleanedExp, chosenTexts);
+
+    verifiedQuestions.push({
+      bankRef: id,
+      number: verifiedQuestions.length + 1,
+      type: pdfQ.selectCount > 1 ? 'multiple' : 'single',
+      selectCount: pdfQ.selectCount,
+      prompt: pdfQ.prompt,
+      options: pdfQ.options,
+      correctAnswer: resolvedAnswers,
+      scored: true,
+      domain,
+      explanation: `[Bank #${id}] ${cleanedExp}`,
+    });
+  }
+
+  // Partition into 65-question exams (keep remainder bonus set at end)
+  const exams: Exam[] = [];
+  const SET_SIZE = 65;
+  for (let s = 0; s * SET_SIZE < verifiedQuestions.length; s++) {
+    const startIdx = s * SET_SIZE;
+    const rawSlice = verifiedQuestions.slice(startIdx, startIdx + SET_SIZE);
+    if (rawSlice.length < 5) continue;
+
+    const slice: ExamQuestion[] = rawSlice.map((q, idx) => {
+      const { bankRef: _ref, ...cleanQ } = q;
+      void _ref;
+      return { ...cleanQ, number: idx + 1 };
+    });
+
+    const firstRef = rawSlice[0].bankRef;
+    const lastRef = rawSlice[rawSlice.length - 1].bankRef;
+    const setNum = String(s + 1).padStart(2, '0');
+    const isFull65 = slice.length === SET_SIZE;
+
+    exams.push({
+      id: `saa-c03-bank-${setNum}`,
+      code: 'SAA-C03',
+      title: isFull65
+        ? `AWS SAA-C03 — Đề Thi Thực Chiến #${setNum} (Câu gốc #${firstRef}–#${lastRef})`
+        : `AWS SAA-C03 — Bộ Câu Hỏi Bổ Sung #${setNum} (${slice.length} câu, #${firstRef}–#${lastRef})`,
+      subtitle: `Trích từ ngân hàng PDF 684 câu đối chiếu nghiêm ngặt với AWS SAA-03 Solution.txt (${slice.length} câu, 130 phút)`,
+      level: 'Associate',
+      timeAllowedMinutes: isFull65 ? 130 : Math.max(20, slice.length * 2),
+      passingScore: 720,
+      totalQuestions: slice.length,
+      scoredQuestionsCount: slice.length,
+      unscoredQuestionsCount: 0,
+      domains: makeDomainBlueprintFromQuestions(slice),
+      instructions: SAA_INSTRUCTIONS,
+      questions: slice,
+      source: 'builtin',
+      createdAt: '2026-12-01T00:00:00Z',
+      author: 'SAA-C03 Verified Bank',
+      tags: ['SAA-C03', 'PDF + Solution Verified', `Set #${setNum}`],
+      difficulty: 'Intermediate',
+    });
+  }
+
+  return {
+    exams,
+    stats: {
+      pdfTotal: pdfMap.size,
+      solTotal: solMap.size,
+      verified: verifiedQuestions.length,
+      letterCorrected,
+      missingInSolution,
+      skippedLowStemMatch,
+      skippedUnresolvedAnswer,
+    },
+  };
+}
+
+async function main() {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  console.log('1) Generating SAA-C03 Theory Lessons...');
+  const lessons = await buildTheoryLessons();
+  const learnOutPath = path.join(OUT_DIR, 'saa-learn-lessons.json');
+  fs.writeFileSync(learnOutPath, JSON.stringify(lessons, null, 2), 'utf8');
+  console.log(`   ✔ Wrote ${lessons.length} lessons to ${path.relative(ROOT, learnOutPath)}`);
+
+  const puaCheck = lessons.filter((l) => /[\uE000-\uF8FF]/.test(l.content));
+  if (puaCheck.length > 0) {
+    throw new Error(`PUA glyph leaked in ${puaCheck.length} lesson(s)`);
+  }
+
+  console.log('2) Parsing S-practice-exam.md (65 Qs)...');
+  const baselineExam = parseSPracticeExam();
+  console.log(`   ✔ Baseline exam: ${baselineExam.questions.length} Qs verified`);
+
+  console.log('3) Parsing 2026-AWS-SAA-03-quiz.md (390 Qs -> 6 x 65 Qs)...');
+  const quizData = parseQuizMdExams();
+  console.log(
+    `   ✔ Quiz bank: ${quizData.verifiedCount} Qs verified across ${quizData.exams.length} exams`,
+  );
+
+  console.log('4) Parsing & cross-verifying SAA-C03.pdf vs AWS SAA-03 Solution.txt...');
+  const pdfMap = await parseSaaPdfBank();
+  const solMap = parseSolutionTxt();
+  const bankData = crossVerifyPdfAndSolution(pdfMap, solMap);
+
+  console.log('   --- Cross-Verification Report ---');
+  console.log(`   PDF parsed questions       : ${bankData.stats.pdfTotal}`);
+  console.log(`   Solution.txt entries       : ${bankData.stats.solTotal}`);
+  console.log(`   Verified & imported        : ${bankData.stats.verified}`);
+  console.log(`   Letter typos auto-corrected: ${bankData.stats.letterCorrected}`);
+  console.log(
+    `   Missing in Solution.txt    : ${bankData.stats.missingInSolution.length} -> [${bankData.stats.missingInSolution.join(', ')}]`,
+  );
+  console.log(
+    `   Skipped low stem match     : ${bankData.stats.skippedLowStemMatch.length} -> [${bankData.stats.skippedLowStemMatch.join(', ')}]`,
+  );
+  console.log(
+    `   Skipped unresolved answer  : ${bankData.stats.skippedUnresolvedAnswer.length} -> [${bankData.stats.skippedUnresolvedAnswer.join(', ')}]`,
+  );
+
+  const allSaaExams: Exam[] = [baselineExam, ...quizData.exams, ...bankData.exams];
+  const examsOutPath = path.join(OUT_DIR, 'saa-exams.json');
+  fs.writeFileSync(examsOutPath, JSON.stringify(allSaaExams), 'utf8');
+  console.log(
+    `   ✔ Wrote ${allSaaExams.length} SAA-C03 exams (${allSaaExams.reduce(
+      (s, e) => s + e.questions.length,
+      0,
+    )} total verified questions) to ${path.relative(ROOT, examsOutPath)}`,
+  );
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

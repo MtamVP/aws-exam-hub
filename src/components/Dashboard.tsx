@@ -10,8 +10,10 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  GraduationCap,
   History,
   Layers,
+  Loader2,
   Package,
   Play,
   Plus,
@@ -45,9 +47,11 @@ import {
   downloadSessionJson,
   exportAttemptsToCsv,
 } from '../utils/storage';
+import { LearnHub } from './LearnHub';
 
 interface DashboardProps {
   exams: Exam[];
+  loadingExtraExams?: boolean;
   attempts: ExamAttempt[];
   activeSessions: Record<string, ExamSession>;
   bookmarks: BookmarkEntry[];
@@ -62,6 +66,7 @@ interface DashboardProps {
   onViewAttemptReport: (attempt: ExamAttempt) => void;
   onDeleteAttempt: (attemptId: string) => void;
   onToggleBookmark: (examId: string, questionNumber: number) => void;
+  onAskAiTopic?: (title: string, prompt: string) => void;
 }
 
 const LEVEL_STYLES: Record<CertificationLevel, { bar: string; badge: string }> = {
@@ -89,6 +94,7 @@ const LEVEL_STYLES: Record<CertificationLevel, { bar: string; badge: string }> =
 
 export const Dashboard: React.FC<DashboardProps> = ({
   exams,
+  loadingExtraExams,
   attempts,
   activeSessions,
   bookmarks,
@@ -103,17 +109,27 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onViewAttemptReport,
   onDeleteAttempt,
   onToggleBookmark,
+  onAskAiTopic,
 }) => {
-  const [activeTab, setActiveTab] = useState<'library' | 'notebook' | 'analytics' | 'history'>(
-    'library',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'library' | 'learn' | 'notebook' | 'analytics' | 'history'
+  >('library');
   const [notebookSubTab, setNotebookSubTab] = useState<'mistakes' | 'bookmarks'>('mistakes');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterLevel, setFilterLevel] = useState<string>('ALL');
+  const [filterCert, setFilterCert] = useState<string>('ALL');
   const [expandedNotebookKey, setExpandedNotebookKey] = useState<string | null>(null);
   const sessionFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const examMap = useMemo(() => new Map(exams.map((e) => [e.id, e])), [exams]);
+
+  const certFilterOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of exams) {
+      counts.set(e.code, (counts.get(e.code) ?? 0) + 1);
+    }
+    return Array.from(counts.entries());
+  }, [exams]);
 
   const stats = useMemo(() => {
     const totalAttempts = attempts.length;
@@ -136,9 +152,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
       const matchesFilter =
         filterLevel === 'ALL' ||
         (filterLevel === 'IMPORTED' ? exam.source !== 'builtin' : exam.level === filterLevel);
-      return matchesQuery && matchesFilter;
+      const matchesCert = filterCert === 'ALL' || exam.code === filterCert;
+      return matchesQuery && matchesFilter && matchesCert;
     });
-  }, [exams, searchQuery, filterLevel]);
+  }, [exams, searchQuery, filterLevel, filterCert]);
 
   // Aggregate Mistake Bank grouped by Exam
   const mistakeGroups = useMemo(() => {
@@ -330,6 +347,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
           <button
             type="button"
+            onClick={() => setActiveTab('learn')}
+            className={`py-3 text-sm font-semibold border-b-2 transition inline-flex items-center gap-2 shrink-0 cursor-pointer ${
+              activeTab === 'learn'
+                ? 'border-[#FF9900] text-[#FF9900]'
+                : 'border-transparent text-slate-300 hover:text-white'
+            }`}
+          >
+            <GraduationCap className="w-4 h-4" />
+            <span>Ôn Lý Thuyết</span>
+            <span className="px-1.5 py-0.5 rounded bg-[#FF9900]/20 text-[#FF9900] text-[10px] font-bold">
+              SAA
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('notebook')}
             className={`py-3 text-sm font-semibold border-b-2 transition inline-flex items-center gap-2 shrink-0 cursor-pointer ${
               activeTab === 'notebook'
@@ -399,8 +432,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         )}
 
-        {/* KPI Row */}
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI Row (hidden inside LearnHub to maximize study workspace) */}
+        {activeTab !== 'learn' && (
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-lg border border-slate-200 p-4 shadow-xs">
             <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-slate-500">
               <span>Đề Thi Hiện Có</span>
@@ -445,57 +479,114 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {totalUniqueMistakes} câu sai · {bookmarks.length} câu đã lưu
             </p>
           </div>
-        </section>
+          </section>
+        )}
+
+        {/* TAB 0: LEARN HUB (THEORY BY CERTIFICATION & SECTION) */}
+        {activeTab === 'learn' && (
+          <LearnHub
+            onGoToCertExams={(certCode) => {
+              setFilterCert(certCode);
+              setFilterLevel('ALL');
+              setSearchQuery('');
+              setActiveTab('library');
+            }}
+            onAskAiTopic={onAskAiTopic}
+          />
+        )}
 
         {/* TAB 1: EXAM LIBRARY */}
         {activeTab === 'library' && (
           <>
             {/* Search & Filter Toolbar */}
-            <section className="bg-white rounded-lg border border-slate-200 p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 shadow-xs">
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm mã đề, tên kỳ thi, tác giả hoặc tag..."
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0073BB] focus:border-[#0073BB]"
-                />
+            <section className="bg-white rounded-lg border border-slate-200 p-4 space-y-3 shadow-xs">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm mã đề, tên kỳ thi, tác giả hoặc tag..."
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0073BB] focus:border-[#0073BB]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { id: 'ALL', label: 'Tất cả cấp' },
+                      { id: 'Foundational', label: 'Foundational' },
+                      { id: 'Associate', label: 'Associate' },
+                      { id: 'Professional', label: 'Professional' },
+                      { id: 'IMPORTED', label: 'Đề cộng đồng' },
+                    ].map((pill) => (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        onClick={() => setFilterLevel(pill.id)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                          filterLevel === pill.id
+                            ? 'bg-[#232F3E] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {pill.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => downloadCommunityBundle(exams)}
+                    title="Xuất toàn bộ bộ đề thành 1 file JSON để chia sẻ cho cộng đồng"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    <Package className="w-3.5 h-3.5 text-[#0073BB]" />
+                    <span>Xuất Gói Đề (.json)</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Certification Filter Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {[
-                    { id: 'ALL', label: 'Tất cả' },
-                    { id: 'Foundational', label: 'Foundational' },
-                    { id: 'Associate', label: 'Associate' },
-                    { id: 'Professional', label: 'Professional' },
-                    { id: 'IMPORTED', label: 'Đề cộng đồng' },
-                  ].map((pill) => (
+                  <span className="text-[11px] font-bold uppercase text-slate-400 mr-1">
+                    Chứng chỉ:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFilterCert('ALL')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition ${
+                      filterCert === 'ALL'
+                        ? 'bg-[#0073BB] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    Tất cả ({exams.length})
+                  </button>
+                  {certFilterOptions.map(([code, count]) => (
                     <button
-                      key={pill.id}
+                      key={code}
                       type="button"
-                      onClick={() => setFilterLevel(pill.id)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                        filterLevel === pill.id
-                          ? 'bg-[#232F3E] text-white'
+                      onClick={() => setFilterCert(code)}
+                      className={`px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer transition ${
+                        filterCert === code
+                          ? 'bg-[#0073BB] text-white'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                       }`}
                     >
-                      {pill.label}
+                      {code} ({count})
                     </button>
                   ))}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => downloadCommunityBundle(exams)}
-                  title="Xuất toàn bộ bộ đề thành 1 file JSON để chia sẻ cho cộng đồng"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  <Package className="w-3.5 h-3.5 text-[#0073BB]" />
-                  <span>Xuất Gói Đề (.json)</span>
-                </button>
+                {loadingExtraExams && (
+                  <span className="inline-flex items-center gap-1.5 text-xs text-[#0073BB] font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Đang tải bộ đề SAA-C03...</span>
+                  </span>
+                )}
               </div>
             </section>
 
@@ -510,6 +601,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => {
                     setSearchQuery('');
                     setFilterLevel('ALL');
+                    setFilterCert('ALL');
                   }}
                   className="mt-3 text-sm font-semibold text-[#0073BB] hover:underline cursor-pointer"
                 >

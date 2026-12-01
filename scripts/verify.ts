@@ -14,6 +14,8 @@ function assertDeepEqual(actual: unknown, expected: unknown, msg = ''): void {
   }
 }
 const check = { equal: assertEqual, deepEqual: assertDeepEqual, ok: assert };
+import fs from 'fs';
+import path from 'path';
 import { CLF_C02_EXAM } from '../src/data/exams/clf-c02';
 import { AIF_C01_EXAM } from '../src/data/exams/aif-c01';
 import { Exam, ExamSession, UserAnswer } from '../src/types/exam';
@@ -50,6 +52,7 @@ import {
   translateQuestionFree,
 } from '../src/utils/translator';
 import { DomLikeNode, installDomSafetyPatch } from '../src/utils/domSafety';
+import { LearnLesson } from '../src/types/learn';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -703,6 +706,93 @@ function verifyDomSafetyPatch() {
   console.log('✔ DOM safety patch for external translator removeChild/insertBefore verified');
 }
 
+function verifySaaDataIntegrity() {
+  const examsPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-exams.json');
+  const lessonsPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-learn-lessons.json');
+  check.ok(fs.existsSync(examsPath), 'saa-exams.json exists');
+  check.ok(fs.existsSync(lessonsPath), 'saa-learn-lessons.json exists');
+
+  const saaExams = JSON.parse(fs.readFileSync(examsPath, 'utf8')) as Exam[];
+  const full65Count = saaExams.filter((e) => e.questions.length === 65).length;
+  check.ok(full65Count >= 16, `Expected >= 16 full 65-question SAA exams, got ${full65Count}`);
+
+  const validDomains = new Set([
+    'D1: Design Secure Architectures',
+    'D2: Design Resilient Architectures',
+    'D3: Design High-Performing Architectures',
+    'D4: Design Cost-Optimized Architectures',
+  ]);
+
+  let totalSaaQuestions = 0;
+  for (const exam of saaExams) {
+    check.equal(exam.code, 'SAA-C03');
+    check.equal(exam.level, 'Associate');
+    check.equal(exam.passingScore, 720);
+    check.equal(exam.questions.length, exam.totalQuestions);
+    check.equal(exam.scoredQuestionsCount, exam.questions.length);
+
+    exam.questions.forEach((q, idx) => {
+      totalSaaQuestions += 1;
+      check.equal(q.number, idx + 1, `${exam.id} sequential Q number`);
+      check.ok(q.prompt.trim().length >= 20, `${exam.id} Q${q.number} non-empty prompt`);
+      check.ok(!q.prompt.includes('\u0000'), `${exam.id} Q${q.number} no NUL ligature`);
+      check.ok(q.options.length >= 4, `${exam.id} Q${q.number} has >= 4 options`);
+      for (const opt of q.options) {
+        check.ok(opt.text.trim().length > 0, `${exam.id} Q${q.number} opt ${opt.id} non-empty`);
+        check.ok(!opt.text.includes('\u0000'), `${exam.id} Q${q.number} opt ${opt.id} no NUL`);
+      }
+      check.ok(
+        Array.isArray(q.correctAnswer) && q.correctAnswer.length >= 1,
+        `${exam.id} Q${q.number} has correctAnswer`,
+      );
+      for (const ansId of q.correctAnswer!) {
+        check.ok(
+          q.options.some((o) => o.id === ansId),
+          `${exam.id} Q${q.number} answer ${ansId} exists in options`,
+        );
+      }
+      if (q.type === 'multiple') {
+        check.equal(
+          q.correctAnswer!.length,
+          q.selectCount ?? 2,
+          `${exam.id} Q${q.number} multi-select count matches`,
+        );
+      }
+      check.ok(validDomains.has(q.domain), `${exam.id} Q${q.number} canonical domain: ${q.domain}`);
+      check.ok(q.explanation.trim().length > 0, `${exam.id} Q${q.number} has explanation`);
+    });
+  }
+
+  const lessons = JSON.parse(fs.readFileSync(lessonsPath, 'utf8')) as LearnLesson[];
+  check.ok(lessons.length >= 45, `Expected >= 45 SAA learn lessons, got ${lessons.length}`);
+  const handbookLessons = lessons.filter(
+    (l) => l.group === 'Sổ tay Lý thuyết (Section 1 → 28)',
+  );
+  check.ok(
+    handbookLessons.length >= 15,
+    `Expected >= 15 handbook section lessons, got ${handbookLessons.length}`,
+  );
+  check.ok(
+    lessons.some((l) => l.id === 'saa-md-l-quyet-dinh-nhanh'),
+    'Includes L-quyet-dinh-nhanh decision trees',
+  );
+  check.ok(
+    lessons.some((l) => l.id === 'saa-md-p-architecture-diagrams'),
+    'Includes P-architecture-diagrams',
+  );
+
+  for (const lesson of lessons) {
+    check.equal(lesson.trackId, 'saa-c03');
+    check.ok(lesson.title.trim().length > 0);
+    check.ok(lesson.content.trim().length > 100, `Lesson ${lesson.id} content non-trivial`);
+    check.ok(!/[\uE000-\uF8FF]/.test(lesson.content), `Lesson ${lesson.id} free of PUA chars`);
+  }
+
+  console.log(
+    `✔ SAA-C03 verified datasets checked (${saaExams.length} exams / ${totalSaaQuestions} Qs, ${lessons.length} theory sections)`,
+  );
+}
+
 async function main() {
   verifyExamIntegrity(CLF_C02_EXAM, { D1: 12, D2: 15, D3: 17, D4: 6 });
   verifyExamIntegrity(AIF_C01_EXAM, { D1: 10, D2: 12, D3: 14, D4: 7, D5: 7 });
@@ -718,6 +808,7 @@ async function main() {
   verifyAiPromptSecurity();
   await verifyZeroAiTranslator();
   verifyDomSafetyPatch();
+  verifySaaDataIntegrity();
   console.log('\nALL VERIFICATION CHECKS PASSED!');
 }
 
