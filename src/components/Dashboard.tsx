@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Award,
@@ -47,17 +47,22 @@ import {
   downloadSessionJson,
   exportAttemptsToCsv,
 } from '../utils/storage';
-import { LearnHub } from './LearnHub';
+
+const LearnHub = lazy(() =>
+  import('./LearnHub').then((m) => ({ default: m.LearnHub })),
+);
 
 interface DashboardProps {
   exams: Exam[];
-  loadingExtraExams?: boolean;
+  loadingExamId?: string | null;
   attempts: ExamAttempt[];
   activeSessions: Record<string, ExamSession>;
   bookmarks: BookmarkEntry[];
   statusBanner?: { type: 'success' | 'error'; text: string } | null;
   onDismissBanner?: () => void;
   onImportSessionFile: (file: File) => void;
+  onEnsureExamLoaded?: (examId: string) => Promise<Exam | null>;
+  onEnsureExamsLoaded?: (examIds: string[]) => Promise<Record<string, Exam>>;
   onSelectExam: (exam: Exam, preset?: Partial<ExamLaunchConfig>) => void;
   onResumeSession: (exam: Exam, session: ExamSession) => void;
   onDiscardSession: (examId: string) => void;
@@ -94,13 +99,15 @@ const LEVEL_STYLES: Record<CertificationLevel, { bar: string; badge: string }> =
 
 export const Dashboard: React.FC<DashboardProps> = ({
   exams,
-  loadingExtraExams,
+  loadingExamId,
   attempts,
   activeSessions,
   bookmarks,
   statusBanner,
   onDismissBanner,
   onImportSessionFile,
+  onEnsureExamLoaded,
+  onEnsureExamsLoaded,
   onSelectExam,
   onResumeSession,
   onDiscardSession,
@@ -257,14 +264,53 @@ export const Dashboard: React.FC<DashboardProps> = ({
       .sort((a, b) => a.accuracy - b.accuracy);
   }, [attempts, examMap]);
 
-  const handleExportExamJson = (exam: Exam) => {
-    const blob = new Blob([JSON.stringify(exam, null, 2)], { type: 'application/json' });
+  const [exportingBundle, setExportingBundle] = useState(false);
+
+  // Lazy-load question bodies for exams referenced in Mistake Bank or Bookmarks
+  useEffect(() => {
+    if (activeTab !== 'notebook' || !onEnsureExamsLoaded) return;
+    const neededIds = Array.from(
+      new Set([
+        ...mistakeGroups.map((g) => g.exam.id),
+        ...bookmarkGroups.map((g) => g.exam.id),
+      ]),
+    ).filter((id) => {
+      const ex = examMap.get(id);
+      return ex && ex.questions.length === 0;
+    });
+    if (neededIds.length > 0) {
+      void onEnsureExamsLoaded(neededIds);
+    }
+  }, [activeTab, mistakeGroups, bookmarkGroups, examMap, onEnsureExamsLoaded]);
+
+  const handleExportExamJson = async (exam: Exam) => {
+    const fullExam =
+      exam.questions.length > 0 || !onEnsureExamLoaded
+        ? exam
+        : (await onEnsureExamLoaded(exam.id)) ?? exam;
+    const blob = new Blob([JSON.stringify(fullExam, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${exam.code.toLowerCase()}-exam.json`;
+    a.download = `${fullExam.code.toLowerCase()}-exam.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleExportCommunityBundle = async () => {
+    if (exportingBundle) return;
+    setExportingBundle(true);
+    try {
+      const missingIds = exams.filter((e) => e.questions.length === 0).map((e) => e.id);
+      const loadedMap =
+        missingIds.length > 0 && onEnsureExamsLoaded
+          ? await onEnsureExamsLoaded(missingIds)
+          : {};
+      const fullExams = exams.map((e) => loadedMap[e.id] ?? e);
+      downloadCommunityBundle(fullExams);
+    } finally {
+      setExportingBundle(false);
+    }
   };
 
   return (
@@ -484,15 +530,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* TAB 0: LEARN HUB (THEORY BY CERTIFICATION & SECTION) */}
         {activeTab === 'learn' && (
-          <LearnHub
-            onGoToCertExams={(certCode) => {
-              setFilterCert(certCode);
-              setFilterLevel('ALL');
-              setSearchQuery('');
-              setActiveTab('library');
-            }}
-            onAskAiTopic={onAskAiTopic}
-          />
+          <Suspense
+            fallback={
+              <div className="bg-white rounded-xl border border-slate-200 p-12 text-center space-y-2">
+                <Loader2 className="w-7 h-7 animate-spin text-[#0073BB] mx-auto" />
+                <p className="text-sm font-semibold text-slate-700">
+                  Đang mở không gian Ôn Lý Thuyết...
+                </p>
+              </div>
+            }
+          >
+            <LearnHub
+              onGoToCertExams={(certCode) => {
+                setFilterCert(certCode);
+                setFilterLevel('ALL');
+                setSearchQuery('');
+                setActiveTab('library');
+              }}
+              onAskAiTopic={onAskAiTopic}
+            />
+          </Suspense>
         )}
 
         {/* TAB 1: EXAM LIBRARY */}
@@ -538,12 +595,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => downloadCommunityBundle(exams)}
+                    disabled={exportingBundle}
+                    onClick={() => void handleExportCommunityBundle()}
                     title="Xuất toàn bộ bộ đề thành 1 file JSON để chia sẻ cho cộng đồng"
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-60"
                   >
-                    <Package className="w-3.5 h-3.5 text-[#0073BB]" />
-                    <span>Xuất Gói Đề (.json)</span>
+                    {exportingBundle ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0073BB]" />
+                    ) : (
+                      <Package className="w-3.5 h-3.5 text-[#0073BB]" />
+                    )}
+                    <span>{exportingBundle ? 'Đang gom dữ liệu...' : 'Xuất Gói Đề (.json)'}</span>
                   </button>
                 </div>
               </div>
@@ -580,13 +642,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </button>
                   ))}
                 </div>
-
-                {loadingExtraExams && (
-                  <span className="inline-flex items-center gap-1.5 text-xs text-[#0073BB] font-semibold">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Đang tải bộ đề SAA-C03...</span>
-                  </span>
-                )}
               </div>
             </section>
 
@@ -615,10 +670,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   const session = activeSessions[exam.id];
                   const examAttempts = attempts.filter((a) => a.examId === exam.id);
                   const latestAttempt = examAttempts[0];
+                  const isThisExamLoading = loadingExamId === exam.id;
                   const sessionAnsweredCount = session
-                    ? exam.questions.filter((q) =>
-                        isQuestionAnswered(q, session.answers[q.number]),
-                      ).length
+                    ? exam.questions.length > 0
+                      ? exam.questions.filter((q) =>
+                          isQuestionAnswered(q, session.answers[q.number]),
+                        ).length
+                      : Object.values(session.answers).filter(
+                          (ans) =>
+                            (ans?.selected?.length ?? 0) > 0 ||
+                            (ans?.order?.length ?? 0) > 0 ||
+                            (ans?.mapping ? Object.keys(ans.mapping).length > 0 : false),
+                        ).length
                     : 0;
 
                   return (
@@ -657,7 +720,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => handleExportExamJson(exam)}
+                              onClick={() => void handleExportExamJson(exam)}
                               title="Xuất đề thi ra file JSON để chia sẻ"
                               className="p-1.5 rounded text-slate-400 hover:text-[#0073BB] hover:bg-slate-100 transition cursor-pointer"
                             >
@@ -813,16 +876,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               <>
                                 <button
                                   type="button"
+                                  disabled={isThisExamLoading}
                                   onClick={() => onResumeSession(exam, session)}
-                                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-sm font-bold transition cursor-pointer"
+                                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#FF9900] hover:bg-[#EC7211] text-[#16191F] text-sm font-bold transition cursor-pointer disabled:opacity-60"
                                 >
-                                  <Play className="w-4 h-4 fill-current" />
-                                  <span>Tiếp tục bài thi</span>
+                                  {isThisExamLoading ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <Play className="w-4 h-4 fill-current" />
+                                  )}
+                                  <span>{isThisExamLoading ? 'Đang tải đề...' : 'Tiếp tục bài thi'}</span>
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isThisExamLoading}
                                   onClick={() => onSelectExam(exam)}
-                                  className="px-3.5 py-2.5 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold transition cursor-pointer"
+                                  className="px-3.5 py-2.5 rounded-md border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold transition cursor-pointer disabled:opacity-60"
                                 >
                                   Thi mới
                                 </button>
@@ -831,14 +900,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               <>
                                 <button
                                   type="button"
+                                  disabled={isThisExamLoading}
                                   onClick={() => onSelectExam(exam)}
-                                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#232F3E] hover:bg-[#161E27] text-white text-sm font-semibold transition cursor-pointer"
+                                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#232F3E] hover:bg-[#161E27] text-white text-sm font-semibold transition cursor-pointer disabled:opacity-60"
                                 >
-                                  <Play className="w-4 h-4 text-[#FF9900] fill-[#FF9900]" />
-                                  <span>Vào Phòng Thi</span>
+                                  {isThisExamLoading ? (
+                                    <Loader2 className="w-4 h-4 animate-spin text-[#FF9900]" />
+                                  ) : (
+                                    <Play className="w-4 h-4 text-[#FF9900] fill-[#FF9900]" />
+                                  )}
+                                  <span>{isThisExamLoading ? 'Đang tải đề...' : 'Vào Phòng Thi'}</span>
                                 </button>
                                 <button
                                   type="button"
+                                  disabled={isThisExamLoading}
                                   onClick={() =>
                                     onSelectExam(exam, {
                                       mode: 'sprint',
@@ -848,7 +923,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                     })
                                   }
                                   title="Bốc ngẫu nhiên 20 câu & xáo trộn đáp án A/B/C/D"
-                                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#16191F] transition cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-md border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-[#16191F] transition cursor-pointer disabled:opacity-60"
                                 >
                                   <Shuffle className="w-3.5 h-3.5 text-[#0073BB]" />
                                   <span>Ngẫu nhiên 20 câu</span>
@@ -971,9 +1046,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       </div>
 
                       <div className="divide-y divide-slate-100">
-                        {items.map(({ questionNumber, missCount }) => {
-                          const q = exam.questions.find((qq) => qq.number === questionNumber);
-                          if (!q) return null;
+                        {exam.questions.length === 0 ? (
+                          <div className="p-5 flex items-center gap-2 text-xs text-slate-500">
+                            <Loader2 className="w-4 h-4 animate-spin text-[#0073BB]" />
+                            <span>Đang tải chi tiết {items.length} câu sai...</span>
+                          </div>
+                        ) : (
+                          items.map(({ questionNumber, missCount }) => {
+                            const q = exam.questions.find((qq) => qq.number === questionNumber);
+                            if (!q) return null;
                           const rowKey = `m-${exam.id}-${q.number}`;
                           const isOpen = expandedNotebookKey === rowKey;
                           return (
@@ -1001,20 +1082,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                   {isOpen ? 'Ẩn đáp án' : 'Xem đáp án'}
                                 </button>
                               </div>
-                              {isOpen && (
-                                <div className="mt-3 bg-amber-50 border-l-4 border-[#FF9900] p-3 text-xs text-slate-800 space-y-1">
-                                  <div>
-                                    <strong>Đáp án đúng:</strong> {formatCorrectAnswer(q)}
-                                  </div>
-                                  <div>
-                                    <strong>Giải thích:</strong> {q.explanation}
-                                  </div>
+                            {isOpen && (
+                              <div className="mt-3 bg-amber-50 border-l-4 border-[#FF9900] p-3 text-xs text-slate-800 space-y-1">
+                                <div>
+                                  <strong>Đáp án đúng:</strong> {formatCorrectAnswer(q)}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
+                                <div>
+                                  <strong>Giải thích:</strong> {q.explanation}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }))}
+                    </div>
                     </div>
                   ))}
                 </div>
@@ -1059,9 +1140,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
 
                     <div className="divide-y divide-slate-100">
-                      {entries.map((bm) => {
-                        const q = exam.questions.find((qq) => qq.number === bm.questionNumber);
-                        if (!q) return null;
+                      {exam.questions.length === 0 ? (
+                        <div className="p-5 flex items-center gap-2 text-xs text-slate-500">
+                          <Loader2 className="w-4 h-4 animate-spin text-[#0073BB]" />
+                          <span>Đang tải chi tiết {entries.length} câu đã lưu...</span>
+                        </div>
+                      ) : (
+                        entries.map((bm) => {
+                          const q = exam.questions.find((qq) => qq.number === bm.questionNumber);
+                          if (!q) return null;
                         const rowKey = `b-${exam.id}-${q.number}`;
                         const isOpen = expandedNotebookKey === rowKey;
                         return (
@@ -1107,7 +1194,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             )}
                           </div>
                         );
-                      })}
+                      }))}
                     </div>
                   </div>
                 ))}

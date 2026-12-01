@@ -271,7 +271,7 @@ export function parseSessionImportJson(
     remainingSeconds: Math.max(0, Math.floor(rawSession.remainingSeconds)),
     currentQuestionIndex: Math.min(
       Math.max(0, Math.floor(rawSession.currentQuestionIndex)),
-      Math.max(0, matchedExam.questions.length - 1),
+      Math.max(0, Math.max(matchedExam.questions.length, matchedExam.totalQuestions) - 1),
     ),
     answers: rawSession.answers,
     flagged: rawSession.flagged.map(Number).filter((n) => Number.isFinite(n)),

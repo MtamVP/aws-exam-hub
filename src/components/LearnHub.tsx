@@ -16,8 +16,8 @@ import {
   Star,
 } from 'lucide-react';
 import { LEARN_TRACKS, loadLearnProgress, saveLearnProgress } from '../data/learn';
-import { LearnLesson, LearnProgressMap, LearnTrack } from '../types/learn';
-import { GeminiSparkleIcon } from './AiTutorSidebar';
+import { LearnLessonMeta, LearnProgressMap, LearnTrack } from '../types/learn';
+import { GeminiSparkleIcon } from './GeminiSparkleIcon';
 import { MarkdownViewer, extractMarkdownHeadings } from './MarkdownViewer';
 
 interface LearnHubProps {
@@ -30,9 +30,12 @@ export const LearnHub: React.FC<LearnHubProps> = ({
   onAskAiTopic,
 }) => {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
-  const [lessonsByTrack, setLessonsByTrack] = useState<Record<string, LearnLesson[]>>({});
+  const [lessonsByTrack, setLessonsByTrack] = useState<Record<string, LearnLessonMeta[]>>({});
+  const [contentCache, setContentCache] = useState<Record<string, string>>({});
   const [loadingTrackId, setLoadingTrackId] = useState<string | null>(null);
+  const [loadingLessonKey, setLoadingLessonKey] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [lessonLoadError, setLessonLoadError] = useState<string | null>(null);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
 
   const [progressMap, setProgressMap] = useState<LearnProgressMap>(() => loadLearnProgress());
@@ -54,11 +57,12 @@ export const LearnHub: React.FC<LearnHubProps> = ({
   );
 
   const handleOpenTrack = async (track: LearnTrack) => {
-    if (track.comingSoon || !track.loadLessons) return;
+    if (track.comingSoon || (!track.loadLessonIndex && !track.loadLessons)) return;
     setSelectedTrackId(track.id);
     setGroupFilter('ALL');
     setSearchQuery('');
     setLoadError(null);
+    setLessonLoadError(null);
 
     if (lessonsByTrack[track.id]) {
       const existing = lessonsByTrack[track.id];
@@ -70,16 +74,27 @@ export const LearnHub: React.FC<LearnHubProps> = ({
 
     setLoadingTrackId(track.id);
     try {
-      const loaded = await track.loadLessons();
-      setLessonsByTrack((prev) => ({ ...prev, [track.id]: loaded }));
-      if (loaded.length > 0) {
-        // Jump to first unread lesson or lesson 0
-        const firstUnread = loaded.find((l) => !progressMap[`${track.id}::${l.id}`]);
-        setActiveLessonId((firstUnread ?? loaded[0]).id);
+      let loadedMetas: LearnLessonMeta[] = [];
+      if (track.loadLessonIndex) {
+        loadedMetas = await track.loadLessonIndex();
+      } else if (track.loadLessons) {
+        const full = await track.loadLessons();
+        const cacheEntries: Record<string, string> = {};
+        loadedMetas = full.map((l) => {
+          cacheEntries[`${track.id}::${l.id}`] = l.content;
+          const { content: _omitted, ...meta } = l;
+          return { ...meta, contentUrl: '' };
+        });
+        setContentCache((prev) => ({ ...prev, ...cacheEntries }));
+      }
+      setLessonsByTrack((prev) => ({ ...prev, [track.id]: loadedMetas }));
+      if (loadedMetas.length > 0) {
+        const firstUnread = loadedMetas.find((l) => !progressMap[`${track.id}::${l.id}`]);
+        setActiveLessonId((firstUnread ?? loadedMetas[0]).id);
       }
     } catch (err) {
       setLoadError(
-        err instanceof Error ? err.message : 'Không thể tải tài liệu lý thuyết.',
+        err instanceof Error ? err.message : 'Không thể tải danh sách lý thuyết.',
       );
     } finally {
       setLoadingTrackId(null);
@@ -109,19 +124,22 @@ export const LearnHub: React.FC<LearnHubProps> = ({
         return false;
       }
       if (q) {
+        const cachedContent = contentCache[`${lesson.trackId}::${lesson.id}`];
         return (
           lesson.title.toLowerCase().includes(q) ||
           (lesson.sectionNumber ?? '').toLowerCase().includes(q) ||
           lesson.summary.toLowerCase().includes(q) ||
-          lesson.content.toLowerCase().includes(q)
+          lesson.group.toLowerCase().includes(q) ||
+          (lesson.domainTag ?? '').toLowerCase().includes(q) ||
+          (cachedContent ? cachedContent.toLowerCase().includes(q) : false)
         );
       }
       return true;
     });
-  }, [lessons, groupFilter, searchQuery, progressMap]);
+  }, [lessons, groupFilter, searchQuery, progressMap, contentCache]);
 
   const groupedFiltered = useMemo(() => {
-    const groups = new Map<string, LearnLesson[]>();
+    const groups = new Map<string, LearnLessonMeta[]>();
     for (const l of filteredLessons) {
       const arr = groups.get(l.group) ?? [];
       arr.push(l);
@@ -140,9 +158,77 @@ export const LearnHub: React.FC<LearnHubProps> = ({
     [lessons, activeLesson],
   );
 
+  const activeCacheKey =
+    selectedTrack && activeLesson ? `${selectedTrack.id}::${activeLesson.id}` : null;
+  const activeContent =
+    activeCacheKey !== null
+      ? contentCache[activeCacheKey] ?? activeLesson?.content ?? ''
+      : '';
+
+  // Load active lesson JSON on demand, then silently prefetch the next lesson
+  useEffect(() => {
+    if (!selectedTrack || !activeLesson) return;
+    const key = `${selectedTrack.id}::${activeLesson.id}`;
+    const nextLesson =
+      activeLessonIndex >= 0 && activeLessonIndex + 1 < lessons.length
+        ? lessons[activeLessonIndex + 1]
+        : null;
+    const nextKey = nextLesson ? `${selectedTrack.id}::${nextLesson.id}` : null;
+
+    const prefetchNext = () => {
+      if (
+        !nextLesson ||
+        !nextKey ||
+        contentCache[nextKey] ||
+        !selectedTrack.loadLessonContent
+      ) {
+        return;
+      }
+      selectedTrack
+        .loadLessonContent(nextLesson)
+        .then((text) => {
+          setContentCache((prev) => (prev[nextKey] ? prev : { ...prev, [nextKey]: text }));
+        })
+        .catch(() => {
+          // ignore background prefetch failures
+        });
+    };
+
+    if (contentCache[key] || activeLesson.content) {
+      prefetchNext();
+      return;
+    }
+
+    if (!selectedTrack.loadLessonContent) return;
+
+    let cancelled = false;
+    setLoadingLessonKey(key);
+    setLessonLoadError(null);
+
+    selectedTrack
+      .loadLessonContent(activeLesson)
+      .then((text) => {
+        if (cancelled) return;
+        setContentCache((prev) => ({ ...prev, [key]: text }));
+        setLoadingLessonKey((cur) => (cur === key ? null : cur));
+        prefetchNext();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setLessonLoadError(
+          err instanceof Error ? err.message : 'Không thể tải nội dung bài học.',
+        );
+        setLoadingLessonKey((cur) => (cur === key ? null : cur));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTrack, activeLesson, activeLessonIndex, lessons, contentCache]);
+
   const headings = useMemo(
-    () => (activeLesson ? extractMarkdownHeadings(activeLesson.content) : []),
-    [activeLesson],
+    () => (activeContent ? extractMarkdownHeadings(activeContent) : []),
+    [activeContent],
   );
 
   useEffect(() => {
@@ -645,7 +731,20 @@ export const LearnHub: React.FC<LearnHubProps> = ({
                 </div>
 
                 <div className="p-5 sm:p-7">
-                  <MarkdownViewer content={activeLesson.content} />
+                  {activeCacheKey && loadingLessonKey === activeCacheKey && !activeContent ? (
+                    <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-600">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#0073BB]" />
+                      <span className="text-xs font-semibold">
+                        Đang tải bài {activeLesson.sectionNumber || activeLesson.title}...
+                      </span>
+                    </div>
+                  ) : lessonLoadError && !activeContent ? (
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-4 text-xs text-rose-800">
+                      {lessonLoadError}
+                    </div>
+                  ) : activeContent ? (
+                    <MarkdownViewer content={activeContent} />
+                  ) : null}
                 </div>
 
                 {/* Previous / Next Section Footer */}

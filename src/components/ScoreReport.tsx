@@ -47,7 +47,7 @@ import {
   formatCorrectAnswer,
   formatDuration,
 } from '../utils/scoring';
-import { GeminiSparkleIcon } from './AiTutorSidebar';
+import { GeminiSparkleIcon } from './GeminiSparkleIcon';
 import { FormattedExamText } from './FormattedExamText';
 
 type BilingualEngineMode = 'chrome-native' | 'api-auto';

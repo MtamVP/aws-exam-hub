@@ -1,4 +1,4 @@
-import { LearnLesson, LearnProgressMap, LearnTrack } from '../../types/learn';
+import { LearnLessonMeta, LearnProgressMap, LearnTrack } from '../../types/learn';
 
 const LEARN_PROGRESS_KEY = 'aws_sim_learn_progress_v1';
 
@@ -26,8 +26,19 @@ export const LEARN_TRACKS: LearnTrack[] = [
     ],
     lessonCount: 51,
     linkedExamCode: 'SAA-C03',
-    loadLessons: async () =>
-      (await import('../generated/saa-learn-lessons.json')).default as LearnLesson[],
+    loadLessonIndex: async () =>
+      (await import('../generated/saa-learn-index.json')).default as LearnLessonMeta[],
+    loadLessonContent: async (lesson: LearnLessonMeta) => {
+      const res = await fetch(lesson.contentUrl);
+      if (!res.ok) {
+        throw new Error(`Không thể tải nội dung bài học (${res.status})`);
+      }
+      const data = (await res.json()) as { content?: string };
+      if (typeof data.content !== 'string') {
+        throw new Error('Nội dung bài học không hợp lệ.');
+      }
+      return data.content;
+    },
   },
   {
     id: 'clf-c02',

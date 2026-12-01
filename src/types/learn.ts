@@ -16,6 +16,11 @@ export interface LearnLesson {
   content: string;
 }
 
+export type LearnLessonMeta = Omit<LearnLesson, 'content'> & {
+  contentUrl: string;
+  content?: string;
+};
+
 export interface LearnTrack {
   id: string;
   code: string;
@@ -29,6 +34,8 @@ export interface LearnTrack {
   linkedExamCode?: string;
   comingSoon?: boolean;
   loadLessons?: () => Promise<LearnLesson[]>;
+  loadLessonIndex?: () => Promise<LearnLessonMeta[]>;
+  loadLessonContent?: (lesson: LearnLessonMeta) => Promise<string>;
 }
 
 export type LearnProgressMap = Record<string, boolean>;

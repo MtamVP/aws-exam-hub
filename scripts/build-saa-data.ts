@@ -7,10 +7,12 @@ import {
   ExamQuestion,
   QuestionOption,
 } from '../src/types/exam';
-import { LearnLesson, LessonImportance } from '../src/types/learn';
+import { LearnLesson, LearnLessonMeta, LessonImportance } from '../src/types/learn';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'src', 'data', 'generated');
+const PUBLIC_EXAMS_DIR = path.join(ROOT, 'public', 'data', 'exams');
+const PUBLIC_LEARN_SAA_DIR = path.join(ROOT, 'public', 'data', 'learn', 'saa-c03');
 
 const SAA_DOMAINS: ExamDomainBlueprint[] = [
   { id: 'D1', name: 'D1: Design Secure Architectures', weightPercent: 30, scoredCount: 20 },
@@ -2013,17 +2015,43 @@ function crossVerifyPdfAndSolution(
 
 async function main() {
   fs.mkdirSync(OUT_DIR, { recursive: true });
+  fs.rmSync(PUBLIC_EXAMS_DIR, { recursive: true, force: true });
+  fs.rmSync(PUBLIC_LEARN_SAA_DIR, { recursive: true, force: true });
+  fs.mkdirSync(PUBLIC_EXAMS_DIR, { recursive: true });
+  fs.mkdirSync(PUBLIC_LEARN_SAA_DIR, { recursive: true });
 
-  console.log('1) Generating SAA-C03 Theory Lessons...');
+  console.log('1) Generating SAA-C03 Theory Lessons (split index + per-lesson JSON)...');
   const lessons = await buildTheoryLessons();
-  const learnOutPath = path.join(OUT_DIR, 'saa-learn-lessons.json');
-  fs.writeFileSync(learnOutPath, JSON.stringify(lessons, null, 2), 'utf8');
-  console.log(`   ✔ Wrote ${lessons.length} lessons to ${path.relative(ROOT, learnOutPath)}`);
 
   const puaCheck = lessons.filter((l) => /[\uE000-\uF8FF]/.test(l.content));
   if (puaCheck.length > 0) {
     throw new Error(`PUA glyph leaked in ${puaCheck.length} lesson(s)`);
   }
+
+  const lessonIndex: LearnLessonMeta[] = [];
+  for (const lesson of lessons) {
+    const perLessonPath = path.join(PUBLIC_LEARN_SAA_DIR, `${lesson.id}.json`);
+    fs.writeFileSync(
+      perLessonPath,
+      JSON.stringify({ id: lesson.id, content: lesson.content }),
+      'utf8',
+    );
+    const { content: _omitted, ...meta } = lesson;
+    lessonIndex.push({
+      ...meta,
+      contentUrl: `/data/learn/saa-c03/${lesson.id}.json`,
+    });
+  }
+
+  const learnIndexPath = path.join(OUT_DIR, 'saa-learn-index.json');
+  fs.writeFileSync(learnIndexPath, JSON.stringify(lessonIndex), 'utf8');
+
+  const legacyLessonsPath = path.join(OUT_DIR, 'saa-learn-lessons.json');
+  if (fs.existsSync(legacyLessonsPath)) fs.unlinkSync(legacyLessonsPath);
+
+  console.log(
+    `   ✔ Wrote ${lessonIndex.length} lesson metas to ${path.relative(ROOT, learnIndexPath)} (${Math.round(fs.statSync(learnIndexPath).size / 1024)} KB) + ${lessons.length} static JSONs in ${path.relative(ROOT, PUBLIC_LEARN_SAA_DIR)}`,
+  );
 
   console.log('2) Parsing S-practice-exam.md (65 Qs)...');
   const baselineExam = parseSPracticeExam();
@@ -2056,13 +2084,28 @@ async function main() {
   );
 
   const allSaaExams: Exam[] = [baselineExam, ...quizData.exams, ...bankData.exams];
-  const examsOutPath = path.join(OUT_DIR, 'saa-exams.json');
-  fs.writeFileSync(examsOutPath, JSON.stringify(allSaaExams), 'utf8');
+  const saaExamMetas: Exam[] = [];
+  let totalQuestions = 0;
+
+  for (const exam of allSaaExams) {
+    totalQuestions += exam.questions.length;
+    const perExamPath = path.join(PUBLIC_EXAMS_DIR, `${exam.id}.json`);
+    fs.writeFileSync(perExamPath, JSON.stringify(exam), 'utf8');
+    saaExamMetas.push({
+      ...exam,
+      questions: [],
+      lazyDataUrl: `/data/exams/${exam.id}.json`,
+    });
+  }
+
+  const examsMetaOutPath = path.join(OUT_DIR, 'saa-exams-meta.json');
+  fs.writeFileSync(examsMetaOutPath, JSON.stringify(saaExamMetas), 'utf8');
+
+  const legacyExamsPath = path.join(OUT_DIR, 'saa-exams.json');
+  if (fs.existsSync(legacyExamsPath)) fs.unlinkSync(legacyExamsPath);
+
   console.log(
-    `   ✔ Wrote ${allSaaExams.length} SAA-C03 exams (${allSaaExams.reduce(
-      (s, e) => s + e.questions.length,
-      0,
-    )} total verified questions) to ${path.relative(ROOT, examsOutPath)}`,
+    `   ✔ Wrote ${saaExamMetas.length} SAA-C03 exam metas (${totalQuestions} verified questions) to ${path.relative(ROOT, examsMetaOutPath)} (${Math.round(fs.statSync(examsMetaOutPath).size / 1024)} KB) + static JSONs in ${path.relative(ROOT, PUBLIC_EXAMS_DIR)}`,
   );
 }
 

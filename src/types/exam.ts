@@ -60,6 +60,7 @@ export interface Exam {
   domains: ExamDomainBlueprint[];
   instructions: string[];
   questions: ExamQuestion[];
+  lazyDataUrl?: string;
   source: 'builtin' | 'pdf' | 'json';
   createdAt: string;
   author?: string;

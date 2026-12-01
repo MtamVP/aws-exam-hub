@@ -52,7 +52,8 @@ import {
   translateQuestionFree,
 } from '../src/utils/translator';
 import { DomLikeNode, installDomSafetyPatch } from '../src/utils/domSafety';
-import { LearnLesson } from '../src/types/learn';
+import { LearnLessonMeta } from '../src/types/learn';
+import { BUILTIN_EXAM_METAS } from '../src/data/exams/meta';
 
 function verifyExamIntegrity(
   exam: Exam,
@@ -707,12 +708,44 @@ function verifyDomSafetyPatch() {
 }
 
 function verifySaaDataIntegrity() {
-  const examsPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-exams.json');
-  const lessonsPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-learn-lessons.json');
-  check.ok(fs.existsSync(examsPath), 'saa-exams.json exists');
-  check.ok(fs.existsSync(lessonsPath), 'saa-learn-lessons.json exists');
+  const examsMetaPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-exams-meta.json');
+  const learnIndexPath = path.join(process.cwd(), 'src', 'data', 'generated', 'saa-learn-index.json');
+  const publicExamsDir = path.join(process.cwd(), 'public', 'data', 'exams');
+  const publicLearnDir = path.join(process.cwd(), 'public', 'data', 'learn', 'saa-c03');
 
-  const saaExams = JSON.parse(fs.readFileSync(examsPath, 'utf8')) as Exam[];
+  check.ok(fs.existsSync(examsMetaPath), 'saa-exams-meta.json exists');
+  check.ok(fs.existsSync(learnIndexPath), 'saa-learn-index.json exists');
+  check.ok(
+    !fs.existsSync(path.join(process.cwd(), 'src', 'data', 'generated', 'saa-exams.json')),
+    'legacy monolithic saa-exams.json removed',
+  );
+  check.ok(
+    !fs.existsSync(path.join(process.cwd(), 'src', 'data', 'generated', 'saa-learn-lessons.json')),
+    'legacy monolithic saa-learn-lessons.json removed',
+  );
+
+  // Verify builtin metadata stays in sync
+  check.equal(BUILTIN_EXAM_METAS.length, 2, 'Two builtin exam metas exist');
+  check.equal(BUILTIN_EXAM_METAS[0].id, CLF_C02_EXAM.id);
+  check.equal(BUILTIN_EXAM_METAS[0].questions.length, 0);
+  check.equal(BUILTIN_EXAM_METAS[1].id, AIF_C01_EXAM.id);
+  check.equal(BUILTIN_EXAM_METAS[1].questions.length, 0);
+
+  const saaExamMetas = JSON.parse(fs.readFileSync(examsMetaPath, 'utf8')) as Exam[];
+  check.ok(saaExamMetas.length >= 16, `Expected >= 16 SAA exam metas, got ${saaExamMetas.length}`);
+
+  const saaExams: Exam[] = [];
+  for (const meta of saaExamMetas) {
+    check.equal(meta.questions.length, 0, `${meta.id} meta must omit questions array`);
+    check.equal(meta.lazyDataUrl, `/data/exams/${meta.id}.json`, `${meta.id} lazyDataUrl matches`);
+    const fullPath = path.join(publicExamsDir, `${meta.id}.json`);
+    check.ok(fs.existsSync(fullPath), `${meta.id}.json exists in public/data/exams/`);
+    const fullExam = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Exam;
+    check.equal(fullExam.id, meta.id);
+    check.equal(fullExam.totalQuestions, meta.totalQuestions);
+    saaExams.push(fullExam);
+  }
+
   const full65Count = saaExams.filter((e) => e.questions.length === 65).length;
   check.ok(full65Count >= 16, `Expected >= 16 full 65-question SAA exams, got ${full65Count}`);
 
@@ -785,9 +818,25 @@ function verifySaaDataIntegrity() {
     'IAM Policy quiz questions preserve fenced ```json blocks',
   );
 
-  const lessons = JSON.parse(fs.readFileSync(lessonsPath, 'utf8')) as LearnLesson[];
-  check.ok(lessons.length >= 45, `Expected >= 45 SAA learn lessons, got ${lessons.length}`);
-  const handbookLessons = lessons.filter(
+  const lessonMetas = JSON.parse(fs.readFileSync(learnIndexPath, 'utf8')) as LearnLessonMeta[];
+  check.ok(lessonMetas.length >= 45, `Expected >= 45 SAA learn lessons, got ${lessonMetas.length}`);
+
+  const lessonsWithContent: Array<LearnLessonMeta & { content: string }> = [];
+  for (const meta of lessonMetas) {
+    check.equal(meta.trackId, 'saa-c03');
+    check.equal(meta.content, undefined, `Lesson meta ${meta.id} must omit heavy content`);
+    check.equal(meta.contentUrl, `/data/learn/saa-c03/${meta.id}.json`);
+    const lessonPath = path.join(publicLearnDir, `${meta.id}.json`);
+    check.ok(fs.existsSync(lessonPath), `${meta.id}.json exists in public/data/learn/saa-c03/`);
+    const payload = JSON.parse(fs.readFileSync(lessonPath, 'utf8')) as {
+      id: string;
+      content: string;
+    };
+    check.equal(payload.id, meta.id);
+    lessonsWithContent.push({ ...meta, content: payload.content });
+  }
+
+  const handbookLessons = lessonsWithContent.filter(
     (l) => l.group === 'Sổ tay Lý thuyết (Section 1 → 28)',
   );
   check.ok(
@@ -807,15 +856,15 @@ function verifySaaDataIntegrity() {
     'Handbook lessons include formatted bold labels & Markdown bullets',
   );
   check.ok(
-    lessons.some((l) => l.id === 'saa-md-l-quyet-dinh-nhanh'),
+    lessonsWithContent.some((l) => l.id === 'saa-md-l-quyet-dinh-nhanh'),
     'Includes L-quyet-dinh-nhanh decision trees',
   );
   check.ok(
-    lessons.some((l) => l.id === 'saa-md-p-architecture-diagrams'),
+    lessonsWithContent.some((l) => l.id === 'saa-md-p-architecture-diagrams'),
     'Includes P-architecture-diagrams',
   );
 
-  for (const lesson of lessons) {
+  for (const lesson of lessonsWithContent) {
     check.equal(lesson.trackId, 'saa-c03');
     check.ok(lesson.title.trim().length > 0);
     check.ok(lesson.content.trim().length > 100, `Lesson ${lesson.id} content non-trivial`);
@@ -827,7 +876,7 @@ function verifySaaDataIntegrity() {
   }
 
   console.log(
-    `✔ SAA-C03 verified datasets checked (${saaExams.length} exams / ${totalSaaQuestions} Qs, ${lessons.length} theory sections, ${handbookTableCount} handbook tables)`,
+    `✔ SAA-C03 split datasets verified (${saaExams.length} exams / ${totalSaaQuestions} Qs, ${lessonsWithContent.length} theory sections, ${handbookTableCount} handbook tables)`,
   );
 }
 
